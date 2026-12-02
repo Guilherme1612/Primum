@@ -1,0 +1,23 @@
+{
+  "name": "primum",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "check": "tsc -p tsconfig.json && tsc -p packages/window/tsconfig.json && node scripts/seam-check.ts",
+    "test": "vitest run && cargo test --manifest-path cli/Cargo.toml",
+    "test:e2e": "playwright test -c packages/window/playwright.config.ts",
+    "dev": "npm run build -w @primum/window && electron packages/window",
+    "server": "node packages/server/src/main.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  },
+  "engines": {
+    "node": ">=24.22"
+  }
+}
