@@ -12,7 +12,7 @@ type LogEvent =
   | { event: 'server-stop'; pid: number }
   | { event: 'command'; command: string; by: By; thread?: number; result: Result; ms: number }
   | { event: 'hook'; agent: string; hook: string; thread: number | null; result: 'ok' | 'refused' }
-  | { event: 'wait-open'; thread: number; card: number; kind: 'approval' | 'question' | 'error'; subagent: boolean }
+  | { event: 'wait-open'; thread: number; card: number; kind: 'approval' | 'question' | 'unknown' | 'error'; subagent: boolean }
   // A hook call starts to wait for the card's answer, and ends: answered from Primum,
   // released when the Agent went on, at the hold limit, or when the hook process went away.
   | { event: 'hold-start'; thread: number; card: number }

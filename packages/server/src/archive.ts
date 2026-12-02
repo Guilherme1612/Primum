@@ -1,52 +1,44 @@
 import { readdirSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { firstErrorLine } from './git.ts';
-import {
-  changesOf, gitIn, listed, outsideLinks, plural, pointsOutside, readStepArgs, refuse, refuseOutsideLinks, stepped, Stop, threadNumber,
-  type Changes, type Git,
-} from './git-kit.ts';
+import { changesOf, firstErrorLine, gitIn, type Changes, type Git } from './git.ts';
+import { listed, outsideLinks, plural, pointsOutside, refuseOutsideLinks } from './git-kit.ts';
 import type { Confirm } from './git-rules.ts';
 import { commit, discard, discardCommands, messageMost } from './git-steps.ts';
-import type { Call, Deps, Outcome, Parsed } from './outcome.ts';
+import { refuse, Stop, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
 import { isFolder } from './project.ts';
 import type { Project, Thread } from './store.ts';
 import { terminalIdOfThread } from './terminal-protocol.ts';
-import { findThread, isInside, realPath } from './thread.ts';
+import { findThread, isInside, parseThreadRef, readArgs, realPath, type ThreadRef } from './thread.ts';
 import { undoLine } from './undo.ts';
 
 type ArchiveAnswer = { kind: 'commit'; message: string } | { kind: 'discard' } | { kind: 'keep' };
 
-export type ArchiveParams = { thread?: number; answer?: ArchiveAnswer } & Call;
+export type ArchiveParams = ThreadRef & { answer?: ArchiveAnswer };
 
 export function parseThreadArchive(args: readonly string[], call: Call): Parsed<ArchiveParams> {
-  const read = readStepArgs(args, ['commit'], ['discard', 'keep']);
+  const read = readArgs(args, ['commit'], ['discard', 'keep']);
   if (!read.ok) return read;
-  const [thread, ...extra] = read.params.positionals;
-  if (extra.length > 0) return { ok: false, problem: 'Give one <thread> at most.' };
-  const number = threadNumber(thread);
-  if (!number.ok) return number;
-  const { commit: message, discard: discardIt, keep } = read.params.values;
-  if ([typeof message === 'string', discardIt === true, keep === true].filter(Boolean).length > 1) {
+  const { positionals, values, flags } = read.params;
+  const ref = parseThreadRef(positionals, call);
+  if (!ref.ok) return ref;
+  const message = values['commit'];
+  if ((message === undefined ? 0 : 1) + flags.size > 1) {
     return { ok: false, problem: 'Give one answer at most: --commit <message>, --discard or --keep.' };
   }
-  if (typeof message === 'string' && message.trim() === '') return { ok: false, problem: 'The --commit message is empty.' };
-  if (typeof message === 'string' && message.length > messageMost) return { ok: false, problem: `A commit message is at most ${messageMost} letters.` };
+  if (message?.trim() === '') return { ok: false, problem: 'The --commit message is empty.' };
+  if (message !== undefined && message.length > messageMost) return { ok: false, problem: `A commit message is at most ${messageMost} letters.` };
   const answer: ArchiveAnswer | undefined =
-    typeof message === 'string' ? { kind: 'commit', message: message.trim() } : discardIt === true ? { kind: 'discard' } : keep === true ? { kind: 'keep' } : undefined;
-  return {
-    ok: true,
-    params: { ...call, ...(number.params === undefined ? {} : { thread: number.params }), ...(answer === undefined ? {} : { answer }) },
-  };
+    message !== undefined ? { kind: 'commit', message: message.trim() } : flags.has('discard') ? { kind: 'discard' } : flags.has('keep') ? { kind: 'keep' } : undefined;
+  return { ok: true, params: { ...ref.params, ...(answer === undefined ? {} : { answer }) } };
 }
 
-export const threadArchive = stepped(async (params: ArchiveParams, deps: Deps) => {
+export async function threadArchive(params: ArchiveParams, deps: Deps): Promise<Outcome> {
   const thread = findThread(deps.store, params);
-  if ('result' in thread) throw new Stop(thread);
   const project = deps.store.projectById(thread.projectId);
   if (!project) refuse(`The Project of the Thread ${thread.id} is gone.`);
   refuseFromInside(thread, params.cwd);
   const changes = await checkArchive(deps, project, thread);
-  const done: string[] = [];
+  let first: Done | undefined;
   if (changes !== null && changes.files.length > 0) {
     const { answer } = params;
     if (answer === undefined) askArchive(thread, changes);
@@ -56,24 +48,32 @@ export const threadArchive = stepped(async (params: ArchiveParams, deps: Deps) =
     const call = { cwd: params.cwd, caller: params.caller, thread: thread.id };
     const step = answer.kind === 'commit' ? await commit({ ...call, message: answer.message, push: false, yes: false }, deps) : await discard({ ...call, yes: true }, deps);
     if (step.result !== 'ok') return step;
-    done.push(withoutUndo(deps, project, step));
+    first = step;
   }
-  const left = await archiveOne(deps, project, thread);
-  done.push(
-    left === undefined
-      ? `Archived the Thread ${thread.id}: its Agent is stopped and its Thread worktree is removed. The branch ${thread.branch} stays.`
-      : `Archived the Thread ${thread.id}: its Agent is stopped and the branch ${thread.branch} stays. ${left}`,
-  );
-  return { result: 'ok', text: done.join('\n') };
-});
+  let left: string | undefined;
+  try {
+    left = await archiveOne(deps, project, thread);
+  } catch (error) {
+    // The commit or discard stays done, so the reply names it. Its Undo still works,
+    // because the Thread worktree is still there.
+    if (!first || !(error instanceof Stop) || error.outcome.result === 'ok') throw error;
+    const undo = first.undo === undefined ? [] : [undoLine(first.undo)];
+    return { ...error.outcome, message: [withoutUndoLine(first), error.outcome.message, ...undo].join('\n') };
+  }
+  // An Undo of the commit needs the Thread worktree, which is gone now.
+  if (first?.undo !== undefined) deps.store.dropUndo(project.id);
+  const archived = left === undefined
+    ? `Archived the Thread ${thread.id}: its Agent is stopped and its Thread worktree is removed. The branch ${thread.branch} stays.`
+    : `Archived the Thread ${thread.id}: its Agent is stopped and the branch ${thread.branch} stays. ${left}`;
+  return { result: 'ok', text: [...(first ? [withoutUndoLine(first)] : []), archived].join('\n') };
+}
 
-function withoutUndo({ store }: Deps, project: Project, step: Extract<Outcome, { result: 'ok' }>): string {
-  if (step.undo === undefined) return step.text;
-  store.dropUndo(project.id);
-  return step.text
-    .split('\n')
-    .filter((line) => line !== undoLine(step.undo ?? 0))
-    .join('\n');
+type Done = Extract<Outcome, { result: 'ok' }>;
+
+function withoutUndoLine({ text, undo }: Done): string {
+  if (undo === undefined) return text;
+  const line = undoLine(undo);
+  return text.split('\n').filter((one) => one !== line).join('\n');
 }
 
 function askArchive(thread: Thread, changes: Changes): never {

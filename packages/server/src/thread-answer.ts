@@ -1,8 +1,7 @@
-import type { Answer } from './agent-module.ts';
+import type { Answer, AskCard } from './agent-module.ts';
 import type { Deps, Outcome, Parsed } from './outcome.ts';
-import { readOptions } from './thread.ts';
-import { textProblem, typeKeys } from './thread-send.ts';
-import type { Card } from './thread-status.ts';
+import { readArgs, threadNumber } from './thread.ts';
+import { asksInTerminal, textProblem, typeKeys } from './thread-send.ts';
 
 // `primum thread answer <thread> (allow | deny [--message <text>] | <option>...) [--card <card>]`:
 // answers a Thread's oldest Approval request or Question, or the card named. The answer
@@ -12,17 +11,18 @@ import type { Card } from './thread-status.ts';
 
 export type ThreadAnswerParams = { thread: number; answer: Answer; card?: number };
 
-const numberPattern = /^[1-9][0-9]{0,15}$/;
+const cardPattern = /^[1-9][0-9]{0,15}$/;
 const picksPattern = /^[1-9][0-9]?(,[1-9][0-9]?)*$/;
 
 export function parseThreadAnswer(args: readonly string[]): Parsed<ThreadAnswerParams> {
-  const read = readOptions(args, ['message', 'card']);
+  const read = readArgs(args, ['message', 'card']);
   if (!read.ok) return read;
   const { positionals, values } = read.params;
   const [thread, ...choice] = positionals;
   if (thread === undefined || choice.length === 0) return { ok: false, problem: 'Give the <thread> and the answer.' };
-  if (!numberPattern.test(thread)) return { ok: false, problem: `${thread} is not a Thread number. Run \`primum thread list\` to see them.` };
-  if (values['card'] !== undefined && !numberPattern.test(values['card'])) return { ok: false, problem: `${values['card']} is not a card number.` };
+  const number = threadNumber(thread);
+  if (!number.ok) return number;
+  if (values['card'] !== undefined && !cardPattern.test(values['card'])) return { ok: false, problem: `${values['card']} is not a card number.` };
   const message = values['message']?.replace(/\r\n?/g, '\n');
   let answer: Answer;
   if (choice.length === 1 && choice[0] === 'allow') {
@@ -37,7 +37,7 @@ export function parseThreadAnswer(args: readonly string[]): Parsed<ThreadAnswerP
     return { ok: false, problem: 'The answer is allow, deny, or the option numbers for each question (for example 2, or 1,3).' };
   }
   if (message !== undefined && answer.kind !== 'deny') return { ok: false, problem: 'Only deny takes a --message.' };
-  return { ok: true, params: { thread: Number(thread), answer, ...(values['card'] === undefined ? {} : { card: Number(values['card']) }) } };
+  return { ok: true, params: { thread: number.params, answer, ...(values['card'] === undefined ? {} : { card: Number(values['card']) }) } };
 }
 
 export async function threadAnswer({ thread: threadId, answer, card }: ThreadAnswerParams, deps: Deps): Promise<Outcome> {
@@ -55,9 +55,10 @@ export async function threadAnswer({ thread: threadId, answer, card }: ThreadAns
     };
   }
   if (wait.card.kind === 'error') return { result: 'refused', message: `The Thread ${thread.id} stopped on an error. Resume it, or open its Terminal view.` };
+  const inTerminal = asksInTerminal(thread.id);
+  if (wait.card.kind === 'unknown') return inTerminal;
   const problem = answerProblem(wait.card, answer);
   if (problem) return { result: 'usage', message: problem };
-  const inTerminal: Outcome = { result: 'refused', message: `The Agent of the Thread ${thread.id} asks in its terminal now. Answer in the Terminal view.` };
   if (!wait.held) {
     const module = modules.find((candidate) => candidate.id === thread.agent);
     const keys = wait.card.kind === 'approval' && answer.kind === 'deny' && answer.message ? module?.declineKeys?.(answer.message) : undefined;
@@ -72,7 +73,7 @@ export async function threadAnswer({ thread: threadId, answer, card }: ThreadAns
   return { result: 'ok', text: `${done} ${what} of the Thread ${thread.id}.` };
 }
 
-function answerProblem(card: Exclude<Card, { kind: 'error' }>, answer: Answer): string | undefined {
+function answerProblem(card: AskCard, answer: Answer): string | undefined {
   if (card.kind === 'approval') return answer.kind === 'choose' ? 'This is an Approval request: answer allow or deny.' : undefined;
   if (card.questions.length === 0) return undefined;
   if (answer.kind === 'allow') return 'This is a Question: give the option numbers for each question, or deny.';

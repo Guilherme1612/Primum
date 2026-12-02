@@ -20,7 +20,7 @@ if (process.platform === 'win32') app.setAppUserModelId(process.execPath);
 let knownWaits: Set<number> | null = null;
 // A notification stays referenced until it closes, so its click still arrives.
 const notifications = new Set<Notification>();
-const kindNames = { approval: 'Approval request', question: 'Question', error: 'Stop on error' } as const;
+const kindNames = { approval: 'Approval request', question: 'Question', unknown: 'The Agent asks in its terminal', error: 'Stop on error' } as const;
 
 function notifyNewWaits(snapshot: Snapshot): void {
   const before = knownWaits;

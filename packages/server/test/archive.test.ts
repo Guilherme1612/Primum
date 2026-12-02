@@ -124,6 +124,26 @@ describe('primum thread archive', () => {
     expect(await threadState(1)).toBe('archived');
   });
 
+  test('--commit whose archive then fails says that it committed, and keeps the Undo of the commit', async () => {
+    const main = await project();
+    const worktree = await thread('Late file');
+    // A new file right after the commit, as an Agent that still writes would leave one.
+    writeFileSync(join(main, '.git', 'hooks', 'post-commit'), '#!/bin/sh\necho late > late.txt\n', { mode: 0o755 });
+    writeFileSync(join(worktree, 'notes.txt'), 'draft');
+
+    const failed = await sandbox.primum(['thread', 'archive', '1', '--commit', 'Save the notes']);
+    expect(failed.exitCode).toBe(1);
+    expect(failed.stderr).toMatch(/^Committed 1 file on late-file \([0-9a-f]+\)\.\n/);
+    expect(failed.stderr).toContain('git did not remove the Thread worktree of the Thread 1');
+    expect(sandbox.git(main, ['log', '-1', '--format=%s', 'late-file']).trim()).toBe('Save the notes');
+
+    const undo = /^Undo: primum undo (\d+)$/m.exec(failed.stderr)?.[1];
+    expect(undo).toBeDefined();
+    expect((await sandbox.primum(['undo', undo ?? ''])).exitCode).toBe(0);
+    expect(sandbox.git(main, ['log', '-1', '--format=%s', 'late-file']).trim()).toBe('first');
+    expect(readFileSync(join(worktree, 'notes.txt'), 'utf8')).toBe('draft');
+  });
+
   test('--discard discards the changes, then archives', async () => {
     const main = await project();
     const worktree = await thread('Discard work');

@@ -126,6 +126,29 @@ describe('primum thread new', () => {
     expect((await sandbox.primum(['thread', 'list'])).stdout.split('\n')).toHaveLength(3);
     expect(mainCheckoutState(mainCheckout)).toEqual(before);
   });
+
+  test('refuses a --branch that git reads as another branch, and makes no branch', async () => {
+    const mainCheckout = await project();
+    sandbox.git(mainCheckout, ['switch', '--quiet', '-c', 'side']);
+    sandbox.git(mainCheckout, ['switch', '--quiet', 'main']);
+    sandbox.git(mainCheckout, ['branch', '--quiet', '-D', 'side']);
+
+    expect(await sandbox.primum(['thread', 'new', 'app', '--agent', 'fake', '--title', 'X', '--branch', '@{-1}'])).toEqual({
+      stdout: '',
+      stderr: '@{-1} is not a valid branch name.\n',
+      exitCode: 1,
+    });
+    expect(sandbox.git(mainCheckout, ['branch', '--format=%(refname:short)']).trim()).toBe('main');
+  });
+
+  test('a --branch that differs from a branch only in letter case leaves that branch alone', async () => {
+    const mainCheckout = await project();
+
+    const ran = await sandbox.primum(['thread', 'new', 'app', '--agent', 'fake', '--title', 'X', '--branch', 'MAIN']);
+
+    if (ran.exitCode !== 0) expect(ran.stderr).toBe('git reads the branch name MAIN as a branch that is already there. Give another --branch.\n');
+    expect(sandbox.git(mainCheckout, ['branch', '--format=%(refname:short)']).split('\n')).toContain('main');
+  });
 });
 
 describe('the Setup command', () => {

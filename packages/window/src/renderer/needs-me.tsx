@@ -108,13 +108,11 @@ function Card(props: { wait: Wait; threadId: number; run(argv: string[]): Promis
     );
   }
 
-  return wait.held && card.questions.length > 0 ? (
-    <QuestionForm card={card} who={who} busy={busy} onAnswer={(choice) => void answer(choice)} />
-  ) : (
-    <div className="blk ask" role="group" aria-label="Question">
+  const inTerminal = (label: string, title: string) => (
+    <div className="blk ask" role="group" aria-label={label}>
       <div className="ask-top">
         <Icon name="warn" size={15} />
-        <b>{who} asks a question</b>
+        <b>{title}</b>
       </div>
       <div className="ask-foot">
         <span className="hint grow">It asks in its terminal now.</span>
@@ -122,6 +120,9 @@ function Card(props: { wait: Wait; threadId: number; run(argv: string[]): Promis
       </div>
     </div>
   );
+  if (card.kind === 'unknown') return inTerminal('Needs me', `${who} waits for your answer`);
+  if (wait.held && card.questions.length > 0) return <QuestionForm card={card} who={who} busy={busy} onAnswer={(choice) => void answer(choice)} />;
+  return inTerminal('Question', `${who} asks a question`);
 }
 
 function QuestionForm(props: { card: QuestionCard; who: string; busy: boolean; onAnswer(choice: string[]): void }) {

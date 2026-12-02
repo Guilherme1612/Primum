@@ -1,7 +1,6 @@
-import { firstErrorLine } from './git.ts';
-import { branchRef, changesOf, commitOf, gitIn, shortRef, Stop, type Git } from './git-kit.ts';
+import { branchRef, changesOf, commitOf, firstErrorLine, gitIn, shortRef, type Git } from './git.ts';
 import type { GitView, Lane, LaneCommit } from './git-view.ts';
-import type { Deps, Outcome } from './outcome.ts';
+import { Stop, type Deps, type Outcome } from './outcome.ts';
 import { isFolder } from './project.ts';
 import type { Project } from './store.ts';
 

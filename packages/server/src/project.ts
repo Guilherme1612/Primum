@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
-import type { Call, Deps, Outcome, Parsed } from './outcome.ts';
-import { firstErrorLine, runGit } from './git.ts';
+import { refuse, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
+import { firstErrorLine, gitIn } from './git.ts';
 import { isProjectIcon, projectIcons, type ProjectIcon } from './project-icon.ts';
 import { suggestSetupCommand } from './setup-command.ts';
 import type { BarSlot, Project, Store } from './store.ts';
@@ -16,17 +16,17 @@ export function parseProjectAdd(args: readonly string[], { cwd }: Call): Parsed<
   return { ok: true, params: { path: resolve(cwd, path) } };
 }
 
-export async function projectAdd({ path }: ProjectAddParams, { store, log }: Deps): Promise<Outcome> {
+export async function projectAdd({ path }: ProjectAddParams, deps: Deps): Promise<Outcome> {
+  const { store } = deps;
   if (!isFolder(path)) return { result: 'refused', message: `There is no folder at ${path}.` };
 
-  const where = await runGit(log, path, [
+  const where = await gitIn(deps, path).attempt([
     'rev-parse',
     '--path-format=absolute',
     '--show-toplevel',
     '--git-dir',
     '--git-common-dir',
   ]);
-  if (where.kind === 'missing') return gitMissing;
   if (where.kind === 'failed') {
     return {
       result: 'refused',
@@ -46,10 +46,8 @@ export async function projectAdd({ path }: ProjectAddParams, { store, log }: Dep
   const known = store.projectByPath(mainCheckout);
   if (known) return { result: 'refused', message: `${mainCheckout} is already the Project ${known.name}.` };
 
-  const remotes = await runGit(log, mainCheckout, ['remote']);
-  if (remotes.kind === 'missing') return gitMissing;
-  if (remotes.kind === 'failed') return { result: 'failed', message: `git remote failed: ${firstErrorLine(remotes.stderr)}` };
-  const names = remotes.stdout.split(/\r?\n/).filter((name) => name !== '');
+  const git = gitIn(deps, mainCheckout);
+  const names = (await git.run(['remote'])).split(/\r?\n/).filter((name) => name !== '');
   const remote = names.includes('origin') ? 'origin' : names[0];
   if (remote === undefined) {
     return {
@@ -58,8 +56,7 @@ export async function projectAdd({ path }: ProjectAddParams, { store, log }: Dep
     };
   }
 
-  const head = await runGit(log, mainCheckout, ['ls-remote', '--symref', remote, 'HEAD']);
-  if (head.kind === 'missing') return gitMissing;
+  const head = await git.attempt(['ls-remote', '--symref', remote, 'HEAD']);
   if (head.kind === 'failed') {
     return {
       result: 'failed',
@@ -112,7 +109,6 @@ export function parseProjectSet(args: readonly string[]): Parsed<ProjectSetParam
 
 export function projectSet(params: ProjectSetParams, { store }: Deps): Outcome {
   const found = findProject(store, params.project);
-  if ('result' in found) return found;
   if ('askOutward' in params) {
     store.setProjectAskOutward(found.id, params.askOutward);
     return {
@@ -158,7 +154,6 @@ export function parseProjectRename(args: readonly string[]): Parsed<ProjectRenam
 
 export function projectRename({ project, name }: ProjectRenameParams, { store }: Deps): Outcome {
   const found = findProject(store, project);
-  if ('result' in found) return found;
   if (found.name === name) return { result: 'ok', text: `The Project ${name} already has this name.` };
   if (store.projectByName(name)) return { result: 'refused', message: `There is already a Project named ${name}.` };
   store.renameProject(found.id, name);
@@ -178,7 +173,6 @@ export function parseProjectPin(args: readonly string[]): Parsed<ProjectPinParam
 
 export function projectPin({ project, pinned }: ProjectPinParams, { store }: Deps): Outcome {
   const found = findProject(store, project);
-  if ('result' in found) return found;
   if (found.pinned === pinned) {
     return { result: 'ok', text: `The Project ${found.name} is ${pinned ? 'already' : 'not'} pinned.` };
   }
@@ -203,7 +197,6 @@ export function parseProjectMove(args: readonly string[]): Parsed<ProjectMovePar
 
 export function projectMove({ project, position }: ProjectMoveParams, { store }: Deps): Outcome {
   const found = findProject(store, project);
-  if ('result' in found) return found;
   const projects = store.listProjects();
   const pinnedCount = projects.filter((other) => other.pinned).length;
   const [first, last] = found.pinned ? [1, pinnedCount] : [pinnedCount + 1, projects.length];
@@ -230,7 +223,6 @@ export function parseProjectIcon(args: readonly string[]): Parsed<ProjectIconPar
 
 export function projectIcon({ project, icon }: ProjectIconParams, { store }: Deps): Outcome {
   const found = findProject(store, project);
-  if ('result' in found) return found;
   store.setProjectIcon(found.id, icon);
   return { result: 'ok', text: `The Project ${found.name} has the icon ${icon}.` };
 }
@@ -261,11 +253,8 @@ function twoWords(args: readonly string[], problem: string): Parsed<[string, str
   return { ok: true, params: [first, second] };
 }
 
-export function findProject(store: Store, name: string): Project | Outcome {
-  return store.projectByName(name) ?? {
-    result: 'refused',
-    message: `There is no Project named ${name}. Run \`primum project list\` to see the names.`,
-  };
+export function findProject(store: Store, name: string): Project {
+  return store.projectByName(name) ?? refuse(`There is no Project named ${name}. Run \`primum project list\` to see the names.`);
 }
 
 export function nameProblem(name: string): string | undefined {
@@ -277,8 +266,6 @@ export function nameProblem(name: string): string | undefined {
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(trimmed)) return `A <name> cannot be a name that Windows keeps for a device, such as ${trimmed}.`;
   return undefined;
 }
-
-export const gitMissing: Outcome = { result: 'failed', message: 'Primum could not run git. Install git, then run this again.' };
 
 export function isFolder(path: string): boolean {
   try {

@@ -1,5 +1,5 @@
-import { commitOf, gitIn, refuse, shortSha, stepped, Stop } from './git-kit.ts';
-import type { Call, Deps, Outcome, Parsed } from './outcome.ts';
+import { commitOf, gitIn, shortSha } from './git.ts';
+import { refuse, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
 import { isFolder } from './project.ts';
 import type { Project } from './store.ts';
 
@@ -62,7 +62,7 @@ export function parseUndo(args: readonly string[], call: Call): Parsed<UndoParam
   return { ok: true, params: { id: Number(id), ...call } };
 }
 
-export const undo = stepped(async ({ id, caller }: UndoParams, deps: Deps): Promise<Outcome> => {
+export async function undo({ id, caller }: UndoParams, deps: Deps): Promise<Outcome> {
   const { store } = deps;
   const record = store.undoById(id);
   if (!record) {
@@ -77,7 +77,7 @@ export const undo = stepped(async ({ id, caller }: UndoParams, deps: Deps): Prom
   const text = await undoStep(deps, project, record.threadId, step);
   store.dropUndo(project.id);
   return { result: 'ok', text };
-});
+}
 
 async function undoStep(deps: Deps, project: Project, threadId: number | null, step: UndoStep): Promise<string> {
   const { store } = deps;
@@ -116,9 +116,7 @@ async function undoStep(deps: Deps, project: Project, threadId: number | null, s
         refuse(`The step is already on ${project.remote}, so Undo leaves it. Revert the commit instead.`);
       }
       const reset = await git.attempt(['reset', step.mode === 'mixed' ? '--mixed' : '--keep', '-q', step.before]);
-      if (reset.kind === 'failed') {
-        throw new Stop({ result: 'refused', message: `Undo would overwrite uncommitted changes of ${step.branch}. Commit or discard them first.` });
-      }
+      if (reset.kind === 'failed') refuse(`Undo would overwrite uncommitted changes of ${step.branch}. Commit or discard them first.`);
       return step.mode === 'mixed'
         ? `Undo: the commit is gone from ${step.branch}, and its changes are back in the worktree.`
         : `Undo: ${step.branch} is back at ${shortSha(step.before)}.`;

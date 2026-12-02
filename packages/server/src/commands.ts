@@ -9,7 +9,7 @@ import {
 } from './thread.ts';
 import {
   branchCreate, branchDelete, branchRename, commit, discard, mergeBase, parseBranchCreate, parseBranchDelete, parseBranchRename,
-  parseCommit, parseRevert, parseThreadOnly, parseYesThread, push, rebase, revert,
+  parseCommit, parseRevert, parseYesThread, push, rebase, revert,
 } from './git-steps.ts';
 import { parseUndo, undo } from './undo.ts';
 import { parseThreadAnswer, threadAnswer } from './thread-answer.ts';
@@ -251,7 +251,7 @@ export const commandTable: readonly Entry[] = [
     kind: 'command',
     reach: 'own-thread',
     examples: ['primum merge-base 3'],
-    invoke: built(parseThreadOnly, mergeBase),
+    invoke: built(parseThreadRef, mergeBase),
   },
   {
     words: ['revert'],

@@ -1,31 +1,30 @@
 import { rmdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { archiveOne, checkArchive, refuseFromInside } from './archive.ts';
-import { listed, plural, readStepArgs, stepped, Stop } from './git-kit.ts';
+import { listed, plural } from './git-kit.ts';
 import { asks, discard, discardCommands } from './git-steps.ts';
-import type { Call, Deps, Parsed } from './outcome.ts';
+import type { Call, Deps, Outcome, Parsed } from './outcome.ts';
 import { findProject, isFolder } from './project.ts';
 import { savedOutputPath } from './saved-output.ts';
 import type { Project, Thread } from './store.ts';
 import { terminalIdOfThread } from './terminal-protocol.ts';
-import { isInside, pathPart, realPath } from './thread.ts';
+import { isInside, pathPart, readArgs, realPath } from './thread.ts';
 
 export type ProjectRemoveParams = { project: string; yes: boolean; discard: boolean } & Call;
 
 export function parseProjectRemove(args: readonly string[], call: Call): Parsed<ProjectRemoveParams> {
-  const read = readStepArgs(args, [], ['yes', 'discard']);
+  const read = readArgs(args, [], ['yes', 'discard']);
   if (!read.ok) return read;
-  const [project, ...extra] = read.params.positionals;
+  const { positionals: [project, ...extra], flags } = read.params;
   if (project === undefined || extra.length > 0) return { ok: false, problem: 'Give one <project>.' };
-  return { ok: true, params: { ...call, project, yes: read.params.values['yes'] === true, discard: read.params.values['discard'] === true } };
+  return { ok: true, params: { ...call, project, yes: flags.has('yes'), discard: flags.has('discard') } };
 }
 
 type LiveThread = { thread: Thread; changed: string[] };
 
-export const projectRemove = stepped(async (params: ProjectRemoveParams, deps: Deps) => {
+export async function projectRemove(params: ProjectRemoveParams, deps: Deps): Promise<Outcome> {
   const { store, home, host } = deps;
   const project = findProject(store, params.project);
-  if ('result' in project) throw new Stop(project);
   const threads = store.listThreads().filter((thread) => thread.projectId === project.id);
 
   // Every Live thread is checked before anything changes.
@@ -64,7 +63,7 @@ export const projectRemove = stepped(async (params: ProjectRemoveParams, deps: D
     ...kept.map((folder) => `Left the folder ${folder}: it is not empty.`),
   ];
   return { result: 'ok', text: lines.join('\n') };
-});
+}
 
 function askRemove(project: Project, live: readonly LiveThread[], changed: readonly LiveThread[], yes: boolean): never {
   const lost = [

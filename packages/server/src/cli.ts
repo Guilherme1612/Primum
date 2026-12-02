@@ -1,7 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { entriesStartingWith, entryHelp, entryName, findEntry, helpText, type Entry } from './commands.ts';
 import type { Confirm } from './git-rules.ts';
-import type { Call, Caller, Deps, Outcome } from './outcome.ts';
+import { Stop, type Call, type Caller, type Deps, type Outcome } from './outcome.ts';
 import { callerOf } from './thread-token.ts';
 
 // `threadToken` is the token a call from a Thread's terminal carries.
@@ -57,6 +57,7 @@ async function invoke(entry: Entry, args: readonly string[], call: Call, deps: D
   try {
     return await entry.invoke(args, call, deps);
   } catch (error) {
+    if (error instanceof Stop) return error.outcome;
     return { result: 'failed', message: `Primum failed: ${error instanceof Error ? error.message : String(error)}` };
   }
 }

@@ -1,13 +1,12 @@
-import { firstErrorLine } from './git.ts';
 import {
-  branchRef, changesOf, checkBranchName, commitOf, count, gitIn, listed, onThread, outsideLinks, plural, readStepArgs, refuse,
-  refuseOutsideLinks, shortRef, shortSha, stepped, Stop, threadNumber, type Changes, type Git, type OnThread,
-} from './git-kit.ts';
+  branchRef, changesOf, checkBranchName, commitOf, count, firstErrorLine, gitIn, shortRef, shortSha, type Changes, type Git,
+} from './git.ts';
+import { listed, onThread, outsideLinks, plural, refuseOutsideLinks, type OnThread } from './git-kit.ts';
 import { asksFirst, type Confirm, type GitStep } from './git-rules.ts';
-import type { Call, Deps, Outcome, Parsed } from './outcome.ts';
+import { refuse, Stop, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
 import { findProject } from './project.ts';
 import type { Project, Thread } from './store.ts';
-import { realPath } from './thread.ts';
+import { parseThreadRef, readArgs, realPath, type ThreadRef } from './thread.ts';
 import { saveUndo, undoLine, type UndoStep } from './undo.ts';
 
 const remoteTimeoutMs = 120_000;
@@ -31,12 +30,6 @@ function stepDone(text: string, undo?: number): Outcome {
   return undo === undefined ? { result: 'ok', text } : { result: 'ok', text: `${text}\n${undoLine(undo)}`, undo };
 }
 
-function projectNamed(store: Deps['store'], name: string): Project {
-  const project = findProject(store, name);
-  if ('result' in project) throw new Stop(project);
-  return project;
-}
-
 function mainGit(deps: Deps, project: Project): Git {
   return gitIn(deps, project.path);
 }
@@ -48,16 +41,16 @@ function notDefault(project: Project, branch: string): void {
 export type BranchCreateParams = { project: string; name: string; from?: string };
 
 export function parseBranchCreate(args: readonly string[]): Parsed<BranchCreateParams> {
-  const read = readStepArgs(args, ['from'], []);
+  const read = readArgs(args, ['from']);
   if (!read.ok) return read;
   const [project, name, ...extra] = read.params.positionals;
   if (project === undefined || name === undefined || extra.length > 0) return { ok: false, problem: 'Give the <project> and the <name> of the new branch.' };
   const from = read.params.values['from'];
-  return { ok: true, params: { project, name, ...(typeof from === 'string' ? { from } : {}) } };
+  return { ok: true, params: { project, name, ...(from === undefined ? {} : { from }) } };
 }
 
-export const branchCreate = stepped(async (params: BranchCreateParams, deps: Deps) => {
-  const project = projectNamed(deps.store, params.project);
+export async function branchCreate(params: BranchCreateParams, deps: Deps): Promise<Outcome> {
+  const project = findProject(deps.store, params.project);
   const git = mainGit(deps, project);
   await checkBranchName(git, params.name);
   if (await commitOf(git, `refs/heads/${params.name}`)) refuse(`There is already a branch ${params.name}.`);
@@ -71,7 +64,7 @@ export const branchCreate = stepped(async (params: BranchCreateParams, deps: Dep
   if (sha === null) refuse(`git did not create the branch ${params.name}.`);
   const undo = saveUndo(deps, project.id, null, { kind: 'branch-created', branch: params.name, sha });
   return stepDone(`Created the branch ${params.name} from ${shortRef(start)} (${shortSha(sha)}).`, undo);
-});
+}
 
 export type BranchRenameParams = { project: string; branch: string; name: string };
 
@@ -83,9 +76,9 @@ export function parseBranchRename(args: readonly string[]): Parsed<BranchRenameP
   return { ok: true, params: { project, branch, name } };
 }
 
-export const branchRename = stepped(async ({ project: projectName, branch, name }: BranchRenameParams, deps: Deps) => {
+export async function branchRename({ project: projectName, branch, name }: BranchRenameParams, deps: Deps): Promise<Outcome> {
   const { store } = deps;
-  const project = projectNamed(store, projectName);
+  const project = findProject(store, projectName);
   const git = mainGit(deps, project);
   notDefault(project, branch);
   await checkBranchName(git, branch);
@@ -102,21 +95,21 @@ export const branchRename = stepped(async ({ project: projectName, branch, name 
     ...(remote ? [`The branch on ${project.remote} keeps the name ${branch}.`] : []),
   ];
   return stepDone(lines.join('\n'), undo);
-});
+}
 
 export type BranchDeleteParams = { project: string; branch: string; yes: boolean };
 
 export function parseBranchDelete(args: readonly string[]): Parsed<BranchDeleteParams> {
-  const read = readStepArgs(args, [], ['yes']);
+  const read = readArgs(args, [], ['yes']);
   if (!read.ok) return read;
   const [project, branch, ...extra] = read.params.positionals;
   if (project === undefined || branch === undefined || extra.length > 0) return { ok: false, problem: 'Give the <project> and the <branch>.' };
-  return { ok: true, params: { project, branch, yes: read.params.values['yes'] === true } };
+  return { ok: true, params: { project, branch, yes: read.params.flags.has('yes') } };
 }
 
-export const branchDelete = stepped(async ({ project: projectName, branch, yes }: BranchDeleteParams, deps: Deps) => {
+export async function branchDelete({ project: projectName, branch, yes }: BranchDeleteParams, deps: Deps): Promise<Outcome> {
   const { store } = deps;
-  const project = projectNamed(store, projectName);
+  const project = findProject(store, projectName);
   const git = mainGit(deps, project);
   notDefault(project, branch);
   await checkBranchName(git, branch);
@@ -137,34 +130,24 @@ export const branchDelete = stepped(async ({ project: projectName, branch, yes }
   await git.run(['branch', '-D', branch]);
   const undo = saveUndo(deps, project.id, null, { kind: 'branch-deleted', branch, sha });
   return stepDone(`Deleted the branch ${branch} (it was at ${shortSha(sha)}).`, undo);
-});
-
-export type CommitParams = { thread?: number; message: string; push: boolean; yes: boolean } & Call;
-
-export function parseCommit(args: readonly string[], call: Call): Parsed<CommitParams> {
-  const read = readStepArgs(args, ['message'], ['push', 'yes']);
-  if (!read.ok) return read;
-  const [thread, ...extra] = read.params.positionals;
-  if (extra.length > 0) return { ok: false, problem: 'Give one <thread> at most.' };
-  const number = threadNumber(thread);
-  if (!number.ok) return number;
-  const message = read.params.values['message'];
-  if (typeof message !== 'string' || message.trim() === '') return { ok: false, problem: 'Give the commit message with --message <text>.' };
-  if (message.length > messageMost) return { ok: false, problem: `A commit message is at most ${messageMost} letters.` };
-  return {
-    ok: true,
-    params: {
-      ...call,
-      message: message.trim(),
-      push: read.params.values['push'] === true,
-      yes: read.params.values['yes'] === true,
-      ...(number.params === undefined ? {} : { thread: number.params }),
-    },
-  };
 }
 
-export const commit = stepped(async (params: CommitParams, deps: Deps) => {
-  const on = onThread(deps.store, deps, params, params.thread);
+export type CommitParams = ThreadRef & { message: string; push: boolean; yes: boolean };
+
+export function parseCommit(args: readonly string[], call: Call): Parsed<CommitParams> {
+  const read = readArgs(args, ['message'], ['push', 'yes']);
+  if (!read.ok) return read;
+  const { positionals, values, flags } = read.params;
+  const ref = parseThreadRef(positionals, call);
+  if (!ref.ok) return ref;
+  const message = values['message'];
+  if (message === undefined || message.trim() === '') return { ok: false, problem: 'Give the commit message with --message <text>.' };
+  if (message.length > messageMost) return { ok: false, problem: `A commit message is at most ${messageMost} letters.` };
+  return { ok: true, params: { ...ref.params, message: message.trim(), push: flags.has('push'), yes: flags.has('yes') } };
+}
+
+export async function commit(params: CommitParams, deps: Deps): Promise<Outcome> {
+  const on = onThread(deps, params);
   const { thread, project, git } = on;
   if (params.push) guardPush(on, params.yes);
   await needBranch(on);
@@ -188,28 +171,25 @@ export const commit = stepped(async (params: CommitParams, deps: Deps) => {
     return { result: 'failed', message: [...done, `The push failed: ${pushed}`, undoLine(undo)].join('\n') };
   }
   return stepDone([...done, `Pushed ${thread.branch} to ${project.remote}.`].join('\n'));
-});
-
-export type PushParams = { thread?: number; yes: boolean } & Call;
-
-export function parseYesThread(args: readonly string[], call: Call): Parsed<PushParams> {
-  const read = readStepArgs(args, [], ['yes']);
-  if (!read.ok) return read;
-  const [thread, ...extra] = read.params.positionals;
-  if (extra.length > 0) return { ok: false, problem: 'Give one <thread> at most.' };
-  const number = threadNumber(thread);
-  if (!number.ok) return number;
-  return { ok: true, params: { ...call, yes: read.params.values['yes'] === true, ...(number.params === undefined ? {} : { thread: number.params }) } };
 }
 
-export const push = stepped(async (params: PushParams, deps: Deps) => {
-  const on = onThread(deps.store, deps, params, params.thread);
+export type YesThreadParams = ThreadRef & { yes: boolean };
+
+export function parseYesThread(args: readonly string[], call: Call): Parsed<YesThreadParams> {
+  const read = readArgs(args, [], ['yes']);
+  if (!read.ok) return read;
+  const ref = parseThreadRef(read.params.positionals, call);
+  return ref.ok ? { ok: true, params: { ...ref.params, yes: read.params.flags.has('yes') } } : ref;
+}
+
+export async function push(params: YesThreadParams, deps: Deps): Promise<Outcome> {
+  const on = onThread(deps, params);
   const { thread, project } = on;
   guardPush(on, params.yes);
   const pushed = await pushBranch(deps, on);
   if (pushed !== 'ok') return { result: 'failed', message: `The push failed: ${pushed}` };
   return stepDone(`Pushed ${thread.branch} to ${project.remote}.`);
-});
+}
 
 function guardPush({ thread, project }: OnThread, yes: boolean): void {
   guard('push', project, yes, {
@@ -229,18 +209,8 @@ async function pushBranch(deps: Deps, { thread, project, git }: OnThread): Promi
   return 'ok';
 }
 
-export type ThreadParams = { thread?: number } & Call;
-
-export function parseThreadOnly(args: readonly string[], call: Call): Parsed<ThreadParams> {
-  const [thread, ...extra] = args;
-  if (extra.length > 0) return { ok: false, problem: 'Give one <thread> at most.' };
-  const number = threadNumber(thread);
-  if (!number.ok) return number;
-  return { ok: true, params: { ...call, ...(number.params === undefined ? {} : { thread: number.params }) } };
-}
-
-export const mergeBase = stepped(async (params: ThreadParams, deps: Deps) => {
-  const on = onThread(deps.store, deps, params, params.thread);
+export async function mergeBase(params: ThreadRef, deps: Deps): Promise<Outcome> {
+  const on = onThread(deps, params);
   const { thread, project, git } = on;
   await needBranch(on);
   await needClean(git, thread.branch);
@@ -253,10 +223,10 @@ export const mergeBase = stepped(async (params: ThreadParams, deps: Deps) => {
   const after = await headOf(git);
   const undo = saveUndo(deps, project.id, thread.id, { kind: 'head-moved', branch: thread.branch, before, after, mode: 'keep' });
   return stepDone(`Merged ${shortRef(base)} into ${thread.branch}: ${plural(behind, 'new commit')}.`, undo);
-});
+}
 
-export const rebase = stepped(async (params: PushParams, deps: Deps) => {
-  const on = onThread(deps.store, deps, params, params.thread);
+export async function rebase(params: YesThreadParams, deps: Deps): Promise<Outcome> {
+  const on = onThread(deps, params);
   const { thread, project, git } = on;
   await needBranch(on);
   await needClean(git, thread.branch);
@@ -292,21 +262,20 @@ export const rebase = stepped(async (params: PushParams, deps: Deps) => {
   }
   deps.store.dropUndo(project.id);
   return stepDone(`${done}\nPushed it to ${project.remote} with --force-with-lease.`);
-});
-
-export type RevertParams = { commit: string; thread?: number } & Call;
-
-export function parseRevert(args: readonly string[], call: Call): Parsed<RevertParams> {
-  const [commitId, thread, ...extra] = args;
-  if (commitId === undefined || extra.length > 0) return { ok: false, problem: 'Give the <commit>, then one <thread> at most.' };
-  if (!/^[0-9a-f]{4,64}$/i.test(commitId)) return { ok: false, problem: `${commitId} is not a commit id.` };
-  const number = threadNumber(thread);
-  if (!number.ok) return number;
-  return { ok: true, params: { ...call, commit: commitId.toLowerCase(), ...(number.params === undefined ? {} : { thread: number.params }) } };
 }
 
-export const revert = stepped(async (params: RevertParams, deps: Deps) => {
-  const on = onThread(deps.store, deps, params, params.thread);
+export type RevertParams = ThreadRef & { commit: string };
+
+export function parseRevert(args: readonly string[], call: Call): Parsed<RevertParams> {
+  const [commitId, ...rest] = args;
+  if (commitId === undefined || rest.length > 1) return { ok: false, problem: 'Give the <commit>, then one <thread> at most.' };
+  if (!/^[0-9a-f]{4,64}$/i.test(commitId)) return { ok: false, problem: `${commitId} is not a commit id.` };
+  const ref = parseThreadRef(rest, call);
+  return ref.ok ? { ok: true, params: { ...ref.params, commit: commitId.toLowerCase() } } : ref;
+}
+
+export async function revert(params: RevertParams, deps: Deps): Promise<Outcome> {
+  const on = onThread(deps, params);
   const { thread, project, git } = on;
   const sha = await commitOf(git, params.commit);
   if (sha === null) refuse(`There is no commit ${params.commit}.`);
@@ -325,15 +294,15 @@ export const revert = stepped(async (params: RevertParams, deps: Deps) => {
   const after = await headOf(git);
   const undo = saveUndo(deps, project.id, thread.id, { kind: 'head-moved', branch: thread.branch, before, after, mode: 'keep' });
   return stepDone(`Reverted ${shortSha(sha)} on ${thread.branch} with the new commit ${shortSha(after)}.`, undo);
-});
+}
 
 const restore = ['restore', '--source=HEAD', '--staged', '--worktree', '--', '.'] as const;
 // Without -ff, `git clean` leaves each nested worktree and repo.
 const clean = ['clean', '-f', '-d', '--', '.'] as const;
 export const discardCommands = [`git ${restore.join(' ')}`, `git ${clean.join(' ')}`];
 
-export const discard = stepped(async (params: PushParams, deps: Deps) => {
-  const { thread, project, git } = onThread(deps.store, deps, params, params.thread);
+export async function discard(params: YesThreadParams, deps: Deps): Promise<Outcome> {
+  const { thread, project, git } = onThread(deps, params);
   const changes = await changesOf(git);
   if (changes.files.length === 0) return stepDone(`The Thread ${thread.id} has no uncommitted changes.`);
   refuseLinksIn(thread, changes);
@@ -349,7 +318,7 @@ export const discard = stepped(async (params: PushParams, deps: Deps) => {
   if (changes.files.some((file) => file.code !== '??')) await git.run(restore);
   await git.run(clean);
   return stepDone(`Discarded the changes of ${plural(changes.files.length, 'file')} on ${thread.branch}.`);
-});
+}
 
 async function headOf(git: Git): Promise<string> {
   const head = await commitOf(git, 'HEAD');

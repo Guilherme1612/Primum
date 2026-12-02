@@ -17,7 +17,10 @@ export const holdLimitMs = 570_000;
 export type ErrorCard = { kind: 'error'; reason: string; text: string; exited: boolean; restart: boolean };
 
 export const restartReason = 'The Agent was interrupted by a restart.';
-export type Card = AskCard | ErrorCard;
+// The Agent waits for an answer, but a restart of the server lost what it asks. Only its
+// terminal still shows it.
+export type UnknownCard = { kind: 'unknown' };
+export type Card = AskCard | UnknownCard | ErrorCard;
 
 // One Needs me item, shown as one card: an Approval request, a Question or a Stop on
 // error. Ids grow, so the oldest comes first. `subagent` names the type of the subagent
@@ -258,7 +261,7 @@ export function openStatusBoard(store: Store, log: Log, options: { holdMs: numbe
         if (running(thread.id)) {
           if (thread.status === 'needs-me' && !known) {
             boards.set(thread.id, board);
-            open(thread.id, board, { card: { kind: 'approval', tool: '', detail: '' }, subagent: null, from: null, callId: null });
+            open(thread.id, board, { card: { kind: 'unknown' }, subagent: null, from: null, callId: null });
           }
           continue;
         }

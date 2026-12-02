@@ -180,6 +180,27 @@ describe('a server restart', () => {
 
     expect(await sandbox.status(1)).toBe('finished');
   });
+
+  test('no longer knows what the Agent asks: thread send and thread answer type nothing and name the Terminal view', async () => {
+    const server = await sandbox.startServer();
+    expect((await sandbox.primum(['project', 'add', sandbox.clone('app')])).exitCode).toBe(0);
+    expect((await sandbox.primum(['thread', 'new', 'app', '--agent', 'fake-chat', '--title', 'One'])).exitCode).toBe(0);
+    await sandbox.waitForOutput(1, 'tick 1');
+    await sandbox.type(1, 'question\r');
+    await sandbox.waitForStatus(1, 'needs-me');
+
+    await stopProcess(server);
+    await sandbox.startServer();
+    await wait(2_000);
+
+    expect(await sandbox.status(1)).toBe('needs-me');
+    const inTerminal = { stdout: '', stderr: 'The Agent of the Thread 1 asks in its terminal now. Answer in the Terminal view.\n', exitCode: 1 };
+    expect(await sandbox.primum(['thread', 'send', '1', 'use green'])).toEqual(inTerminal);
+    expect(await sandbox.primum(['thread', 'answer', '1', 'deny', '--message', 'use green'])).toEqual(inTerminal);
+    const typed = sandbox.terminalOutput(1);
+    expect(typed).not.toContain('no, instead: ');
+    expect(typed).not.toContain('use green');
+  });
 });
 
 describe('the saved output', () => {

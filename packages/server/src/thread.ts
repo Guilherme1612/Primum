@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AgentLaunch, AgentModule } from './agent-module.ts';
-import { firstErrorLine, runGit } from './git.ts';
+import { checkBranchName, commitOf, firstErrorLine, gitIn, type Git } from './git.ts';
 import { findProgram, forThread, terminalSpec } from './launch.ts';
-import type { Call, Deps, Outcome, Parsed } from './outcome.ts';
-import { findProject, gitMissing, isFolder, setupLine, type NoParams } from './project.ts';
+import { refuse, Stop, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
+import { findProject, isFolder, setupLine, type NoParams } from './project.ts';
 import type { Project, Store, Thread } from './store.ts';
 import { terminalIdOfThread, type TerminalSize } from './terminal-protocol.ts';
 import { newThreadToken } from './thread-token.ts';
@@ -17,7 +17,7 @@ const worktreeAddTimeoutMs = 300_000;
 export type ThreadNewParams = { project: string; agent: string; title: string; base?: string; branch?: string };
 
 export function parseThreadNew(args: readonly string[]): Parsed<ThreadNewParams> {
-  const read = readOptions(args, ['agent', 'title', 'base', 'branch']);
+  const read = readArgs(args, ['agent', 'title', 'base', 'branch']);
   if (!read.ok) return read;
   const { positionals, values } = read.params;
   const [project, ...extra] = positionals;
@@ -40,17 +40,15 @@ export function parseThreadNew(args: readonly string[]): Parsed<ThreadNewParams>
 }
 
 export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Outcome> {
-  const { store, log, home, host, modules } = deps;
+  const { store, home, host, modules } = deps;
   const project = findProject(store, params.project);
-  if ('result' in project) return project;
   const agent = findModule(modules, params.agent);
-  if ('result' in agent) return agent;
   const program = findProgram(agent.command);
   if (!program) return notInstalled(agent);
   if (!isFolder(project.path)) return { result: 'refused', message: `The Main checkout of ${project.name} is gone: ${project.path}` };
 
-  const refs = await branchRefs(deps, project);
-  if ('result' in refs) return refs;
+  const git = gitIn(deps, project.path);
+  const refs = await branchRefs(git, project);
 
   const baseBranch = params.base ?? project.defaultBranch;
   if (baseBranch === null) {
@@ -65,9 +63,7 @@ export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Ou
   let kind: 'new' | 'existing';
   if (params.branch !== undefined) {
     branch = params.branch;
-    const format = await runGit(log, project.path, ['check-ref-format', '--branch', branch]);
-    if (format.kind === 'missing') return gitMissing;
-    if (format.kind === 'failed') return { result: 'refused', message: `${branch} is not a valid branch name.` };
+    await checkBranchName(git, branch);
     if (refs.local.has(branch)) {
       kind = 'existing';
       gitArgs = (path) => ['worktree', 'add', path, branch];
@@ -82,6 +78,11 @@ export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Ou
     branch = freeBranchName(slug(params.title), refs);
     kind = 'new';
     gitArgs = (path) => ['worktree', 'add', '--no-track', '-b', branch, path, start];
+  }
+  // Where the file system ignores letter case, git reads MAIN as the branch main. The add
+  // then fails, and `deleteNewBranch` would delete the branch that was there.
+  if (kind === 'new' && (await commitOf(git, `refs/heads/${branch}`)) !== null) {
+    refuse(`git reads the branch name ${branch} as a branch that is already there. Give another --branch.`);
   }
 
   const live = store.liveThreadOnBranch(project.id, branch);
@@ -107,11 +108,10 @@ export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Ou
   if ('problem' in spec) return { result: 'refused', message: spec.problem };
 
   mkdirSync(join(worktree, '..'), { recursive: true });
-  const added = await runGit(log, project.path, gitArgs(worktree), worktreeAddTimeoutMs);
-  if (added.kind === 'missing') return gitMissing;
+  const added = await git.attempt(gitArgs(worktree), worktreeAddTimeoutMs);
   if (added.kind === 'failed') {
     // git makes a new branch before it checks the folder, so a failed add leaves it behind.
-    if (kind === 'new') await deleteNewBranch(deps, project, branch, start);
+    if (kind === 'new') await deleteNewBranch(git, branch, start);
     return worktreeRefusal(project, branch, added.stderr);
   }
 
@@ -154,13 +154,17 @@ export function parseThreadRef(args: readonly string[], call: Call): Parsed<Thre
   const [thread, ...extra] = args;
   if (extra.length > 0) return { ok: false, problem: 'Give one <thread> at most.' };
   if (thread === undefined) return { ok: true, params: call };
-  if (!/^[1-9][0-9]{0,15}$/.test(thread)) return { ok: false, problem: `${thread} is not a Thread number. Run \`primum thread list\` to see them.` };
-  return { ok: true, params: { thread: Number(thread), ...call } };
+  const number = threadNumber(thread);
+  return number.ok ? { ok: true, params: { thread: number.params, ...call } } : number;
+}
+
+export function threadNumber(text: string): Parsed<number> {
+  if (!/^[1-9][0-9]{0,15}$/.test(text)) return { ok: false, problem: `${text} is not a Thread number. Run \`primum thread list\` to see them.` };
+  return { ok: true, params: Number(text) };
 }
 
 export async function threadStop(ref: ThreadRef, { store, host, statuses }: Deps): Promise<Outcome> {
   const thread = findThread(store, ref);
-  if ('result' in thread) return thread;
   const terminal = terminalIdOfThread(thread.id);
   const wasRunning = (await host.state(terminal))?.running === true;
   store.setThreadState(thread.id, 'stopped');
@@ -175,14 +179,12 @@ export async function threadStop(ref: ThreadRef, { store, host, statuses }: Deps
 export async function threadResume(ref: ThreadRef, deps: Deps): Promise<Outcome> {
   const { store, host, modules, statuses } = deps;
   const thread = findThread(store, ref);
-  if ('result' in thread) return thread;
   const terminal = terminalIdOfThread(thread.id);
   const running = (await host.state(terminal))?.running === true;
   // An Agent can stop on an error and still run, as on a rate limit; Resume restarts it.
   const stoppedOnError = statuses.waits().some((wait) => wait.threadId === thread.id && wait.card.kind === 'error');
   if (running && !stoppedOnError) return { result: 'refused', message: `The Agent of the Thread ${thread.id} is already running.` };
   const agent = findModule(modules, thread.agent);
-  if ('result' in agent) return agent;
   const program = findProgram(agent.command);
   if (!program) return notInstalled(agent);
   if (!isFolder(thread.worktree)) {
@@ -231,7 +233,6 @@ export function parseThreadList(args: readonly string[]): Parsed<ThreadListParam
 
 export async function threadList({ project }: ThreadListParams, { store, host }: Deps): Promise<Outcome> {
   const only = project === undefined ? undefined : findProject(store, project);
-  if (only && 'result' in only) return only;
   const threads = store.listThreads().filter((thread) => !only || thread.projectId === only.id);
   if (threads.length === 0) return { result: 'ok', text: 'No Threads yet. Start one with: primum thread new <project> --agent <agent> --title <title>' };
   const running = new Set((await host.list()).filter((terminal) => terminal.running).map((terminal) => terminal.id));
@@ -253,18 +254,26 @@ export async function threadList({ project }: ThreadListParams, { store, host }:
   return { result: 'ok', text: text.join('\n') };
 }
 
-export function readOptions(
-  args: readonly string[],
-  names: readonly string[],
-): Parsed<{ positionals: string[]; values: Partial<Record<string, string>> }> {
+export type Args = { positionals: string[]; values: Partial<Record<string, string>>; flags: ReadonlySet<string> };
+
+export function readArgs(args: readonly string[], strings: readonly string[], flags: readonly string[] = []): Parsed<Args> {
   try {
     const { positionals, values } = parseArgs({
       args: [...args],
-      options: Object.fromEntries(names.map((name) => [name, { type: 'string' as const }])),
+      options: Object.fromEntries([
+        ...strings.map((name) => [name, { type: 'string' as const }]),
+        ...flags.map((name) => [name, { type: 'boolean' as const }]),
+      ]),
       allowPositionals: true,
       strict: true,
     });
-    return { ok: true, params: { positionals, values: values as Partial<Record<string, string>> } };
+    const texts: Args['values'] = {};
+    const given = new Set<string>();
+    for (const [name, value] of Object.entries(values)) {
+      if (typeof value === 'string') texts[name] = value;
+      else if (value === true) given.add(name);
+    }
+    return { ok: true, params: { positionals, values: texts, flags: given } };
   } catch (error) {
     return { ok: false, problem: error instanceof Error ? error.message : String(error) };
   }
@@ -286,11 +295,8 @@ function agentLaunch({ home, primum }: Deps, agent: AgentModule, sessionId: stri
   return launch;
 }
 
-function findModule(modules: readonly AgentModule[], id: string): AgentModule | Outcome {
-  return modules.find((module) => module.id === id) ?? {
-    result: 'refused',
-    message: `There is no Agent ${id}. Pick one of: ${modules.map((module) => module.id).join(', ')}.`,
-  };
+function findModule(modules: readonly AgentModule[], id: string): AgentModule {
+  return modules.find((module) => module.id === id) ?? refuse(`There is no Agent ${id}. Pick one of: ${modules.map((module) => module.id).join(', ')}.`);
 }
 
 function notInstalled(agent: AgentModule): Outcome {
@@ -302,27 +308,25 @@ function notInstalled(agent: AgentModule): Outcome {
 
 // An Agent's reach is its own Thread: it may name only that one, and with no <thread>
 // its call acts on that one. An archived Thread is read-only, so no Command acts on it.
-export function findThread(store: Store, ref: ThreadRef): Thread | Outcome {
+export function findThread(store: Store, ref: ThreadRef): Thread {
   const { caller, cwd } = ref;
   let { thread } = ref;
   if (caller.kind === 'thread') {
     if (thread !== undefined && thread !== caller.threadId) {
-      return {
-        result: 'refused',
-        message: `An Agent's reach is its own Thread: the Agent of the Thread ${caller.threadId} cannot act on the Thread ${thread}.`,
-      };
+      refuse(`An Agent's reach is its own Thread: the Agent of the Thread ${caller.threadId} cannot act on the Thread ${thread}.`);
     }
     thread = caller.threadId;
   }
   if (thread !== undefined) {
     const found = store.threadById(thread);
-    if (!found) return { result: 'refused', message: `There is no Thread ${thread}. Run \`primum thread list\` to see them.` };
-    if (found.state === 'archived') return { result: 'refused', message: `The Thread ${thread} is archived; it is read-only.` };
+    if (!found) refuse(`There is no Thread ${thread}. Run \`primum thread list\` to see them.`);
+    if (found.state === 'archived') refuse(`The Thread ${thread} is archived; it is read-only.`);
     return found;
   }
   const here = realPath(cwd);
   const found = store.listThreads().find((candidate) => candidate.state !== 'archived' && isInside(here, candidate.worktree));
-  return found ?? { result: 'usage', message: 'Give the <thread>, or run this inside a Thread worktree.' };
+  if (!found) throw new Stop({ result: 'usage', message: 'Give the <thread>, or run this inside a Thread worktree.' });
+  return found;
 }
 
 export function realPath(path: string): string {
@@ -346,13 +350,11 @@ function samePath(a: string, b: string): boolean {
 
 type BranchRefs = { local: Set<string>; remote: Set<string> };
 
-async function branchRefs({ log }: Deps, project: Project): Promise<BranchRefs | Outcome> {
+async function branchRefs(git: Git, project: Project): Promise<BranchRefs> {
   const remotePrefix = `refs/remotes/${project.remote}/`;
-  const listed = await runGit(log, project.path, ['for-each-ref', '--format=%(refname)', 'refs/heads', remotePrefix]);
-  if (listed.kind === 'missing') return gitMissing;
-  if (listed.kind === 'failed') return { result: 'failed', message: `git for-each-ref failed: ${firstErrorLine(listed.stderr)}` };
+  const listed = await git.run(['for-each-ref', '--format=%(refname)', 'refs/heads', remotePrefix]);
   const refs: BranchRefs = { local: new Set(), remote: new Set() };
-  for (const ref of listed.stdout.split(/\r?\n/)) {
+  for (const ref of listed.split(/\r?\n/)) {
     if (ref.startsWith('refs/heads/')) refs.local.add(ref.slice('refs/heads/'.length));
     else if (ref.startsWith(remotePrefix) && ref !== `${remotePrefix}HEAD`) refs.remote.add(ref.slice(remotePrefix.length));
   }
@@ -361,9 +363,9 @@ async function branchRefs({ log }: Deps, project: Project): Promise<BranchRefs |
 
 // Deletes the branch only while it still points at its start, so a branch someone else made
 // in the meantime stays.
-async function deleteNewBranch({ log }: Deps, project: Project, branch: string, start: string): Promise<void> {
-  const sha = await runGit(log, project.path, ['rev-parse', '--verify', '--quiet', `${start}^{commit}`]);
-  if (sha.kind === 'ok') await runGit(log, project.path, ['update-ref', '-d', `refs/heads/${branch}`, sha.stdout.trim()]);
+async function deleteNewBranch(git: Git, branch: string, start: string): Promise<void> {
+  const sha = await commitOf(git, start);
+  if (sha !== null) await git.attempt(['update-ref', '-d', `refs/heads/${branch}`, sha]);
 }
 
 function worktreeRefusal(project: Project, branch: string, stderr: string): Outcome {

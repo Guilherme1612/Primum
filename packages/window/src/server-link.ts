@@ -217,6 +217,8 @@ function parseCard(value: unknown): Wait['card'] | undefined {
       const questions = parseAll(fields['questions'], parseQuestion);
       return questions && { kind: 'question', questions };
     }
+    case 'unknown':
+      return { kind: 'unknown' };
     case 'error': {
       const { reason, text, exited, restart } = fields;
       if (!isText(reason) || !isText(text) || typeof exited !== 'boolean' || typeof restart !== 'boolean') return undefined;

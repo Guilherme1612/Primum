@@ -11,6 +11,19 @@ export type Outcome =
   | { result: 'ok'; text: string; undo?: number }
   | { result: Exclude<Result, 'ok'>; message: string; confirm?: Confirm };
 
+// Thrown anywhere inside a Command, it ends the Command with this Outcome.
+export class Stop extends Error {
+  readonly outcome: Outcome;
+  constructor(outcome: Outcome) {
+    super('The step stopped.');
+    this.outcome = outcome;
+  }
+}
+
+export function refuse(message: string): never {
+  throw new Stop({ result: 'refused', message });
+}
+
 export type Parsed<P> = { ok: true; params: P } | { ok: false; problem: string };
 
 export type Caller = { kind: 'user' } | { kind: 'thread'; threadId: number };

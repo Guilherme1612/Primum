@@ -7,7 +7,8 @@ import { findThread, parseThreadRef, type ThreadRef } from './thread.ts';
 // if the user typed it in the Terminal view. While the Agent works, the Agent itself
 // decides what to do with it (it may queue it). At an Approval request the text is the
 // answer "No, do this instead": through the hook call that waits for the answer, or else
-// with the keys the module knows for it.
+// with the keys the module knows for it. When a restart of the server lost what the Agent
+// asks, it types nothing.
 
 const textLimit = 30_000;
 const keyPauseMs = 150;
@@ -33,15 +34,20 @@ export function textProblem(text: string, name: string): string | undefined {
 export async function threadSend({ text, ...ref }: ThreadSendParams, deps: Deps): Promise<Outcome> {
   const { store, modules, statuses } = deps;
   const thread = findThread(store, ref);
-  if ('result' in thread) return thread;
+  const waits = statuses.waits().filter((wait) => wait.threadId === thread.id);
+  if (waits.some((wait) => wait.card.kind === 'unknown')) return asksInTerminal(thread.id);
   const answered: Outcome = { result: 'ok', text: `Answered the Approval request of the Thread ${thread.id} with your text.` };
-  const approval = statuses.waits().find((wait) => wait.threadId === thread.id && wait.card.kind === 'approval');
+  const approval = waits.find((wait) => wait.card.kind === 'approval');
   if (approval?.held && statuses.answer(thread.id, approval.id, { kind: 'deny', message: text }) === 'answered') return answered;
   const module = modules.find((candidate) => candidate.id === thread.agent);
   const decline = approval ? module?.declineKeys?.(text) : undefined;
   const typed = await typeKeys(thread.id, decline ?? module?.promptKeys?.(text) ?? [text, '\r'], deps.host);
   if (typed) return typed;
   return decline ? answered : { result: 'ok', text: `Sent the text to the Agent of the Thread ${thread.id}.` };
+}
+
+export function asksInTerminal(threadId: number): Outcome {
+  return { result: 'refused', message: `The Agent of the Thread ${threadId} asks in its terminal now. Answer in the Terminal view.` };
 }
 
 export async function typeKeys(threadId: number, keys: readonly string[], host: TerminalHost): Promise<Outcome | undefined> {
