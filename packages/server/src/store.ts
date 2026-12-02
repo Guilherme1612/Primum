@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { join } from 'node:path';
 import { isChatBlock, parseChatBlock, type ChatTurn, type StoredTurn } from './chat.ts';
+import { isMergeMethod, type MergeMethod } from './git-host-module.ts';
 import { isProjectIcon, type ProjectIcon } from './project-icon.ts';
 
 export type Project = {
@@ -16,6 +17,7 @@ export type Project = {
   setupCommand: string | null;
   setupConfirmed: boolean;
   askOutward: boolean;
+  lastMergeMethod: MergeMethod | null;
   createdAt: string;
 };
 
@@ -66,6 +68,7 @@ export type Store = {
   setProjectIcon(id: number, icon: ProjectIcon): void;
   setProjectSetup(id: number, command: string | null, confirmed: boolean): void;
   setProjectAskOutward(id: number, askOutward: boolean): void;
+  setProjectLastMergeMethod(id: number, method: MergeMethod): void;
   arrangeProjects(bar: readonly BarSlot[]): void;
   // Oldest first.
   listThreads(): Thread[];
@@ -145,6 +148,7 @@ const migrations: readonly string[] = [
      created_at TEXT NOT NULL
    ) STRICT;`,
   `ALTER TABLE threads ADD COLUMN archived_at TEXT;`,
+  `ALTER TABLE projects ADD COLUMN last_merge_method TEXT CHECK (last_merge_method IN ('merge', 'squash', 'rebase'));`,
 ];
 
 export function openStore(home: string): Store {
@@ -166,6 +170,7 @@ export function openStore(home: string): Store {
   const setSetup = db.prepare('UPDATE projects SET setup_command = ?, setup_confirmed = ? WHERE id = ?');
   const place = db.prepare('UPDATE projects SET position = ?, pinned = ? WHERE id = ?');
   const setAskOutward = db.prepare('UPDATE projects SET ask_outward = ? WHERE id = ?');
+  const setLastMergeMethod = db.prepare('UPDATE projects SET last_merge_method = ? WHERE id = ?');
 
   const allThreads = db.prepare('SELECT * FROM threads ORDER BY id');
   const threadById = db.prepare('SELECT * FROM threads WHERE id = ?');
@@ -229,6 +234,9 @@ export function openStore(home: string): Store {
     },
     setProjectAskOutward(id, askOutward) {
       setAskOutward.run(askOutward ? 1 : 0, id);
+    },
+    setProjectLastMergeMethod(id, method) {
+      setLastMergeMethod.run(method, id);
     },
     arrangeProjects(bar) {
       db.exec('BEGIN');
@@ -334,7 +342,7 @@ function migrate(db: DatabaseSync): void {
 }
 
 function toProject(row: Record<string, SQLOutputValue>): Project {
-  const { id, name, path, remote, default_branch, pinned, icon, position, setup_command, setup_confirmed, ask_outward, created_at } = row;
+  const { id, name, path, remote, default_branch, pinned, icon, position, setup_command, setup_confirmed, ask_outward, last_merge_method, created_at } = row;
   if (
     typeof id !== 'number' ||
     typeof name !== 'string' ||
@@ -348,6 +356,7 @@ function toProject(row: Record<string, SQLOutputValue>): Project {
     (typeof setup_command !== 'string' && setup_command !== null) ||
     (setup_confirmed !== 0 && setup_confirmed !== 1) ||
     (ask_outward !== 0 && ask_outward !== 1) ||
+    (last_merge_method !== null && !isMergeMethod(last_merge_method)) ||
     typeof created_at !== 'string'
   ) {
     throw new Error('The store holds a project row of the wrong shape.');
@@ -364,6 +373,7 @@ function toProject(row: Record<string, SQLOutputValue>): Project {
     setupCommand: setup_command,
     setupConfirmed: setup_confirmed === 1,
     askOutward: ask_outward === 1,
+    lastMergeMethod: last_merge_method,
     createdAt: created_at,
   };
 }

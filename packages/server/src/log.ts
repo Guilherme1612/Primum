@@ -23,6 +23,7 @@ type LogEvent =
   | { event: 'thread-interrupted'; thread: number; status: 'working' | 'needs-me' }
   | { event: 'primum-install'; result: 'ok' | 'missing' | 'failed' }
   | { event: 'git'; sub: string; exit: number | null; ms: number }
+  | { event: 'host-cli'; host: string; sub: string; exit: number | null; ms: number }
   | { event: 'terminal-host-start'; pid: number; port: number }
   | { event: 'terminal-host-stop'; pid: number }
   | { event: 'terminal-start'; terminal: string; pid: number }

@@ -23,7 +23,7 @@ export type Lane = {
   skipped: string[];
 };
 
-export type GitView = { projectId: number; remote: string; fetchProblem: string | null; lanes: Lane[] };
+export type GitView = { projectId: number; remote: string; host: string | null; fetchProblem: string | null; lanes: Lane[] };
 
 const isText = (value: unknown): value is string => typeof value === 'string';
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
@@ -62,8 +62,8 @@ function parseLane(value: unknown): Lane | undefined {
 
 export function parseGitView(value: unknown): GitView | undefined {
   if (!isRecord(value)) return undefined;
-  const { projectId, remote, fetchProblem, lanes } = value;
-  if (!isCount(projectId) || !isText(remote) || !(fetchProblem === null || isText(fetchProblem))) return undefined;
+  const { projectId, remote, host, fetchProblem, lanes } = value;
+  if (!isCount(projectId) || !isText(remote) || !(host === null || isText(host)) || !(fetchProblem === null || isText(fetchProblem))) return undefined;
   const laneList = parseAll(lanes, parseLane);
-  return laneList ? { projectId, remote, fetchProblem, lanes: laneList } : undefined;
+  return laneList ? { projectId, remote, host, fetchProblem, lanes: laneList } : undefined;
 }

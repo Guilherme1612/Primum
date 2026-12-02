@@ -19,6 +19,7 @@ export type Routes = {
   chat(threadId: number, since: number): Promise<Answer>;
   slashCommands(threadId: number): Promise<Answer>;
   gitView(projectId: number, fetch: boolean): Promise<Answer>;
+  pullRequest(threadId: number): Promise<Answer>;
 };
 
 export type Answer = { status: number; body: unknown };
@@ -27,6 +28,7 @@ const terminalPath = /^\/threads\/([1-9][0-9]{0,15})\/terminal(\/input|\/resize)
 const chatPath = /^\/threads\/([1-9][0-9]{0,15})\/chat(?:\?since=(0|[1-9][0-9]{0,15}))?$/;
 const commandsPath = /^\/threads\/([1-9][0-9]{0,15})\/commands$/;
 const gitPath = /^\/projects\/([1-9][0-9]{0,15})\/git(\?fetch=1)?$/;
+const pullRequestPath = /^\/threads\/([1-9][0-9]{0,15})\/pr$/;
 
 export async function startHttp(token: string, routes: Routes): Promise<{ server: Server; port: number }> {
   const authorized = bearerCheck(token);
@@ -90,6 +92,11 @@ export async function startHttp(token: string, routes: Routes): Promise<{ server
     const git = request.method === 'GET' ? gitPath.exec(request.url ?? '') : null;
     if (git) {
       const answer = await routes.gitView(Number(git[1]), git[2] !== undefined);
+      return send(response, answer.status, answer.body);
+    }
+    const pullRequest = request.method === 'GET' ? pullRequestPath.exec(request.url ?? '') : null;
+    if (pullRequest) {
+      const answer = await routes.pullRequest(Number(pullRequest[1]));
       return send(response, answer.status, answer.body);
     }
     request.resume();

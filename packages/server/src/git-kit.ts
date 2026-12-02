@@ -10,12 +10,19 @@ export function plural(n: number, word: string): string {
   return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-export type OnThread = { thread: Thread; project: Project; git: Git };
+export type ThreadOf = { thread: Thread; project: Project };
 
-export function onThread(deps: Deps, ref: ThreadRef): OnThread {
+export type OnThread = ThreadOf & { git: Git };
+
+export function threadOf(deps: Deps, ref: ThreadRef): ThreadOf {
   const thread = findThread(deps.store, ref);
   const project = deps.store.projectById(thread.projectId);
   if (!project) refuse(`The Project of the Thread ${thread.id} is gone.`);
+  return { thread, project };
+}
+
+export function onThread(deps: Deps, ref: ThreadRef): OnThread {
+  const { thread, project } = threadOf(deps, ref);
   if (!isFolder(thread.worktree)) refuse(`The Thread worktree of the Thread ${thread.id} is gone: ${thread.worktree}`);
   return { thread, project, git: gitIn(deps, thread.worktree) };
 }

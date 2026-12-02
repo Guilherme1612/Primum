@@ -16,6 +16,7 @@ import { parseThreadAnswer, threadAnswer } from './thread-answer.ts';
 import { parseThreadSend, threadSend } from './thread-send.ts';
 import { parseThreadArchive, threadArchive } from './archive.ts';
 import { parseProjectRemove, projectRemove } from './project-remove.ts';
+import { parsePrCreate, parsePrMerge, prCreate, prMerge, prStatus } from './pull-request.ts';
 
 type Invoke = (args: readonly string[], call: Call, deps: Deps) => Promise<Outcome>;
 
@@ -280,9 +281,35 @@ export const commandTable: readonly Entry[] = [
     examples: ['primum undo 12'],
     invoke: built(parseUndo, undo),
   },
-  { words: ['pr', 'create'], usage: 'primum pr create [<thread>]', summary: 'Open a pull request for a Thread.', kind: 'command', reach: 'own-thread' },
-  { words: ['pr', 'status'], usage: 'primum pr status [<thread>]', summary: "Show a pull request's approvals and checks.", kind: 'command', reach: 'own-thread' },
-  { words: ['pr', 'merge'], usage: 'primum pr merge [<thread>] [--method <method>]', summary: 'Merge the pull request of a Thread.', kind: 'command', reach: 'own-thread' },
+  {
+    words: ['pr', 'create'],
+    usage: 'primum pr create [<thread>] --title <text> [--body <text>] [--draft] [--yes]',
+    summary:
+      "Open a pull request for a Thread's branch, pushing it first when the remote misses commits; on a branch with an open pull request it changes the title, body and draft state. A Project that asks before outward steps needs --yes.",
+    kind: 'command',
+    reach: 'own-thread',
+    examples: ['primum pr create 3 --title "Fix the login page"', 'primum pr create 3 --title "Fix the login page" --body "Closes #12" --draft --yes'],
+    invoke: built(parsePrCreate, prCreate),
+  },
+  {
+    words: ['pr', 'status'],
+    usage: 'primum pr status [<thread>]',
+    summary: "Show the pull request of a Thread's branch with its approvals, checks and merge methods; once it is merged, archive the Thread.",
+    kind: 'command',
+    reach: 'own-thread',
+    examples: ['primum pr status 3'],
+    invoke: built(parseThreadRef, prStatus),
+  },
+  {
+    words: ['pr', 'merge'],
+    usage: 'primum pr merge [<thread>] [--method merge|squash|rebase] [--yes]',
+    summary:
+      'Merge the pull request of a Thread with a method the host allows (by default the last one used in the Project), then archive the Thread and delete its local branch. A Project that asks before outward steps needs --yes.',
+    kind: 'command',
+    reach: 'own-thread',
+    examples: ['primum pr merge 3', 'primum pr merge 3 --method squash --yes'],
+    invoke: built(parsePrMerge, prMerge),
+  },
   { words: ['settings', 'set'], usage: 'primum settings set <key> <value>', summary: 'Change one user setting.', kind: 'command', reach: 'user' },
   {
     words: ['project', 'list'],

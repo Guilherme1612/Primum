@@ -9,7 +9,8 @@ import { chatPage, slashList } from './chat-feed.ts';
 import { gitView } from './git-lanes.ts';
 import { readSettings } from './settings.ts';
 import { openLog } from './log.ts';
-import { agentModules } from './modules/index.ts';
+import { agentModules, gitHostModules } from './modules/index.ts';
+import { pullRequestView } from './pull-request.ts';
 import { claimRunFile, readRunFile, removeRunFileIfOurs, writeRunFile } from './run-file.ts';
 import { readSavedOutput, savedOutputPath } from './saved-output.ts';
 import { snapshot } from './snapshot.ts';
@@ -36,7 +37,7 @@ const host = linkTerminalHost(home);
 const testHoldMs = Number(process.env['PRIMUM_TEST_HOLD_MS']);
 const holdMs = process.env['PRIMUM_TEST_MODULES'] === '1' && Number.isInteger(testHoldMs) && testHoldMs > 0 ? testHoldMs : holdLimitMs;
 const statuses = openStatusBoard(store, log, { holdMs, onChange: () => events.publish() });
-const deps = { store, log, home, host, modules, statuses, primum: installPrimum(home, log) };
+const deps = { store, log, home, host, modules, hosts: gitHostModules(), statuses, primum: installPrimum(home, log) };
 const settings = readSettings(home);
 const token = randomBytes(32).toString('hex');
 const events = openEvents(() => snapshot(store, modules, settings, statuses));
@@ -117,6 +118,7 @@ const { server, port } = await startHttp(token, {
     if (!('result' in view)) return { status: 200, body: view };
     return { status: view.result === 'refused' ? 404 : 502, body: { error: 'message' in view ? view.message : view.result } };
   },
+  pullRequest: (threadId) => pullRequestView(deps, threadId),
 });
 writeRunFile(home, { version: 1, pid: process.pid, port, token, startedAt: new Date().toISOString() });
 log.write({ event: 'server-start', pid: process.pid, port });

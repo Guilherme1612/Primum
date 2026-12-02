@@ -279,7 +279,7 @@ export function readArgs(args: readonly string[], strings: readonly string[], fl
   }
 }
 
-function titleProblem(title: string): string | undefined {
+export function titleProblem(title: string): string | undefined {
   const trimmed = title.trim();
   if (trimmed === '') return 'The --title is empty.';
   if (trimmed.length > 200) return 'The --title is longer than 200 letters.';

@@ -2,6 +2,7 @@ import { branchRef, changesOf, commitOf, firstErrorLine, gitIn, shortRef, type G
 import type { GitView, Lane, LaneCommit } from './git-view.ts';
 import { Stop, type Deps, type Outcome } from './outcome.ts';
 import { isFolder } from './project.ts';
+import { gitHostOf } from './pull-request.ts';
 import type { Project } from './store.ts';
 
 const fetchTimeoutMs = 120_000;
@@ -21,7 +22,8 @@ export async function gitView(deps: Deps, projectId: number, fetch: boolean): Pr
       const fetched = await git.attempt(['fetch', '--prune', '--quiet', project.remote], fetchTimeoutMs);
       if (fetched.kind === 'failed') fetchProblem = firstErrorLine(fetched.stderr);
     }
-    return { projectId, remote: project.remote, fetchProblem, lanes: await lanesOf(deps, project, git) };
+    const host = (await gitHostOf(deps, project))?.module.displayName ?? null;
+    return { projectId, remote: project.remote, host, fetchProblem, lanes: await lanesOf(deps, project, git) };
   } catch (error) {
     if (error instanceof Stop) return error.outcome;
     throw error;

@@ -12,7 +12,7 @@ import { saveUndo, undoLine, type UndoStep } from './undo.ts';
 const remoteTimeoutMs = 120_000;
 export const messageMost = 5000;
 
-function guard(step: GitStep, project: Project, yes: boolean, confirm: Omit<Confirm, 'yes'>): void {
+export function guard(step: GitStep, project: Project, yes: boolean, confirm: Omit<Confirm, 'yes'>): void {
   if (asksFirst(step, project.askOutward) && !yes) asks({ ...confirm, yes: ['--yes'] });
 }
 
@@ -20,7 +20,7 @@ export function asks(confirm: Confirm, why = 'this step asks first.'): never {
   const lines = [
     `${confirm.step}: ${why}`,
     ...(confirm.lost === null ? [] : [`It loses: ${confirm.lost}`]),
-    `It runs: ${confirm.git.join('; ')}`,
+    ...(confirm.git.length === 0 ? [] : [`It runs: ${confirm.git.join('; ')}`]),
     `Run it again with ${confirm.yes.join(' ')} to go on.`,
   ];
   throw new Stop({ result: 'refused', message: lines.join('\n'), confirm });
@@ -201,7 +201,7 @@ function guardPush({ thread, project }: OnThread, yes: boolean): void {
   });
 }
 
-async function pushBranch(deps: Deps, { thread, project, git }: OnThread): Promise<'ok' | string> {
+export async function pushBranch(deps: Deps, { thread, project, git }: OnThread): Promise<'ok' | string> {
   const ref = `refs/heads/${thread.branch}`;
   const pushed = await git.attempt(['push', '-u', project.remote, `${ref}:${ref}`], remoteTimeoutMs);
   if (pushed.kind === 'failed') return firstErrorLine(pushed.stderr);

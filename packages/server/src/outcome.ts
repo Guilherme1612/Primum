@@ -1,4 +1,5 @@
 import type { AgentModule } from './agent-module.ts';
+import type { GitHostModule } from './git-host-module.ts';
 import type { Confirm } from './git-rules.ts';
 import type { Log, Result } from './log.ts';
 import type { Store } from './store.ts';
@@ -36,6 +37,7 @@ export type Deps = {
   home: string;
   host: TerminalHost;
   modules: readonly AgentModule[];
+  hosts: readonly GitHostModule[];
   statuses: StatusBoard;
   primum: string;
 };

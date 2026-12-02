@@ -12,6 +12,7 @@
     "./http-kit": "./src/http-kit.ts",
     "./log": "./src/log.ts",
     "./project-icon": "./src/project-icon.ts",
+    "./pull-request-view": "./src/pull-request-view.ts",
     "./run-file": "./src/run-file.ts",
     "./saved-output": "./src/saved-output.ts",
     "./snapshot": "./src/snapshot.ts",
