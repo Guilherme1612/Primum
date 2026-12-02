@@ -14,6 +14,7 @@ export const fakeAgent: AgentModule = {
   startArgs: ({ sessionId }) => [program, 'start', sessionId],
   resumeArgs: ({ sessionId }) => [program, 'resume', sessionId],
   hookReport: claudeHookReport,
+  hookHint: "Fake agent skips Primum's hooks until you trust them.",
   titleSignal: (title) => (title === 'fake working' ? 'working' : title === 'fake idle' ? 'idle' : undefined),
 };
 
@@ -37,6 +38,7 @@ export const fakeChatAgent: AgentModule = {
   ...fakeAgent,
   id: 'fake-chat',
   displayName: 'Fake agent with a Chat view',
+  hookHint: undefined,
   startArgs: ({ sessionId }) => [program, 'start', sessionId, '--chat'],
   resumeArgs: ({ sessionId }) => [program, 'resume', sessionId, '--chat'],
   reader: fakeReader,

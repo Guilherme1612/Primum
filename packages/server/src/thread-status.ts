@@ -27,7 +27,8 @@ export type Card = AskCard | UnknownCard | ErrorCard;
 // that asks; `held` is true while a hook call waits for the answer.
 export type Wait = { id: number; threadId: number; card: Card; subagent: string | null; held: boolean };
 
-type Hold = { settle(stdout: string): void; reply(answer: Answer): string; timer: NodeJS.Timeout; since: number };
+// `detach` lets go of the hold's timer and of its `closed` signal.
+type Hold = { settle(stdout: string): void; reply(answer: Answer): string; detach(): void; since: number };
 
 type Item = {
   id: number;
@@ -35,6 +36,7 @@ type Item = {
   card: Card;
   subagent: string | null;
   from: string | null;
+  // The call or the ask it waits for, from the ask's `key` or its `id`.
   callId: string | null;
   hold: Hold | null;
 };
@@ -58,6 +60,8 @@ export type StatusBoard = {
   exited(threadId: number, exitCode: number | null): boolean;
   answer(threadId: number, waitId: number, answer: Answer): 'answered' | 'gone' | 'not-held';
   waits(): Wait[];
+  // A hook call of the Thread's Agent arrived since the server started.
+  heardHooks(threadId: number): boolean;
   // Runs when the server starts, when only the stored status is left and no hook call holds
   // anything, and when the terminal host ends. `running` tells whether the terminal host
   // still runs the Thread's Agent.
@@ -66,6 +70,8 @@ export type StatusBoard = {
 
 export function openStatusBoard(store: Store, log: Log, options: { holdMs: number; onChange(): void }): StatusBoard {
   const boards = new Map<number, Board>();
+  // A stop and a resume keep it: the user's trust of the hooks outlives one run of the Agent.
+  const heard = new Set<number>();
   let nextId = 1;
   let version = 0;
 
@@ -94,31 +100,39 @@ export function openStatusBoard(store: Store, log: Log, options: { holdMs: numbe
   function endHold(item: Item, stdout: string, how: 'answer' | 'released' | 'limit' | 'closed'): void {
     const hold = item.hold;
     if (!hold) return;
-    clearTimeout(hold.timer);
+    hold.detach();
     item.hold = null;
     version += 1;
     log.write({ event: 'hold-end', thread: item.threadId, card: item.id, how, ms: Date.now() - hold.since });
     hold.settle(stdout);
   }
 
-  function holdItem(item: Item, reply: Hold['reply'], closed: AbortSignal): Promise<string> {
+  // `limitMs` null: the hold has no time limit.
+  function holdItem(item: Item, reply: Hold['reply'], closed: AbortSignal, limitMs: number | null): Promise<string> {
     endHold(item, '', 'released');
     return new Promise((settle) => {
-      const timer = setTimeout(() => {
-        endHold(item, '', 'limit');
-        options.onChange();
-      }, options.holdMs);
-      item.hold = { settle, reply, timer, since: Date.now() };
-      version += 1;
-      log.write({ event: 'hold-start', thread: item.threadId, card: item.id });
-      const onClosed = () => {
-        if (item.hold?.settle !== settle) return;
-        endHold(item, '', 'closed');
+      const end = (how: 'limit' | 'closed') => {
+        endHold(item, '', how);
         options.onChange();
       };
-      if (closed.aborted) onClosed();
-      else closed.addEventListener('abort', onClosed, { once: true });
+      const timer = limitMs === null ? undefined : setTimeout(() => end('limit'), limitMs);
+      const onClosed = () => end('closed');
+      closed.addEventListener('abort', onClosed, { once: true });
+      const detach = () => {
+        clearTimeout(timer);
+        closed.removeEventListener('abort', onClosed);
+      };
+      item.hold = { settle, reply, detach, since: Date.now() };
+      version += 1;
+      log.write({ event: 'hold-start', thread: item.threadId, card: item.id });
+      if (closed.aborted) end('closed');
     });
+  }
+
+  function noteHeard(threadId: number): void {
+    if (heard.has(threadId)) return;
+    heard.add(threadId);
+    version += 1;
   }
 
   function clearWhere(board: Board, match: (item: Item) => boolean): boolean {
@@ -135,26 +149,30 @@ export function openStatusBoard(store: Store, log: Log, options: { holdMs: numbe
     version += 1;
   }
 
+  // False when the Thread had this status already.
+  function setStatus(threadId: number, status: ThreadStatus | null): boolean {
+    if (store.threadById(threadId)?.status === status) return false;
+    store.setThreadStatus(threadId, status);
+    log.write({ event: 'status', thread: threadId, status });
+    return true;
+  }
+
   function settled(threadId: number, board: Board, before: number): boolean {
-    const status: ThreadStatus | null = board.items.length > 0 ? 'needs-me' : board.turn;
-    if (store.threadById(threadId)?.status !== status) {
-      store.setThreadStatus(threadId, status);
-      return true;
-    }
-    return version !== before;
+    return setStatus(threadId, board.items.length > 0 ? 'needs-me' : board.turn) || version !== before;
   }
 
   return {
     reset(threadId) {
       for (const item of boards.get(threadId)?.items ?? []) endHold(item, '', 'released');
       boards.delete(threadId);
-      store.setThreadStatus(threadId, null);
+      setStatus(threadId, null);
     },
 
     hook(threadId, report, closed) {
       const board = live(threadId);
       if (!board) return { changed: false };
       const before = version;
+      noteHeard(threadId);
       const from = report.from?.id ?? null;
       board.strongest = strength.hook;
       if (report.tool) {
@@ -164,6 +182,7 @@ export function openStatusBoard(store: Store, log: Log, options: { holdMs: numbe
         if (!ended) board.started = [...board.started.slice(-31), { from, id, key }];
       }
       if (report.movedOn) clearWhere(board, (item) => item.from === from && isAsk(item));
+      if (report.answered !== undefined) clearWhere(board, (item) => item.callId === report.answered);
       if (report.turn) {
         setTurn(board, report.turn);
         if (report.turn === 'working' && from === null) clearWhere(board, (item) => !isAsk(item));
@@ -173,11 +192,11 @@ export function openStatusBoard(store: Store, log: Log, options: { holdMs: numbe
       }
       let reply: Promise<string> | undefined;
       if (report.ask) {
-        const { card, key, reply: replyOf } = report.ask;
-        const callId = key === undefined ? null : ([...board.started].reverse().find((call) => call.from === from && call.key === key)?.id ?? null);
+        const { card, key, id, reply: replyOf, untimed } = report.ask;
+        const callId = id ?? (key === undefined ? null : ([...board.started].reverse().find((call) => call.from === from && call.key === key)?.id ?? null));
         const known = callId === null ? undefined : board.items.find((item) => item.from === from && item.callId === callId && isAsk(item));
         const item = known ?? open(threadId, board, { card, subagent: report.from?.type ?? null, from, callId });
-        if (replyOf) reply = holdItem(item, replyOf, closed);
+        if (replyOf) reply = holdItem(item, replyOf, closed, untimed ? null : options.holdMs);
       }
       return { changed: settled(threadId, board, before), ...(reply ? { reply } : {}) };
     },
@@ -279,6 +298,8 @@ export function openStatusBoard(store: Store, log: Log, options: { holdMs: numbe
         .flatMap((board) => board.items)
         .sort((a, b) => a.id - b.id)
         .map(({ id, threadId, card, subagent, hold }) => ({ id, threadId, card, subagent, held: hold !== null })),
+
+    heardHooks: (threadId) => heard.has(threadId),
   };
 }
 

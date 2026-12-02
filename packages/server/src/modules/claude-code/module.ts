@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import type { AgentLaunch, AgentModule, AgentSignal } from '../../agent-module.ts';
+import { primumNote } from '../hook-kit.ts';
 import { claudeHookReport } from './hooks.ts';
 import { claudeReader, sessionFile } from './reader.ts';
 import { initializeCommands } from './slash-commands.ts';
@@ -22,9 +23,6 @@ const menuCommands = Object.fromEntries([
     'artifacts', 'powerup', 'remote-env', 'usage'].map((name) => [name, 'always'] as const),
   ...['export', 'mcp', 'model', 'plugin', 'resume', 'btw'].map((name) => [name, 'bare'] as const),
 ]);
-
-const primumNote =
-  'You are in a Primum Thread. `primum help` lists the Primum Commands you can run. Your reach is this Thread.';
 
 // Claude Code 2.1.333: `--session-id <uuid>` starts a session with Primum's id, and
 // `--resume <id>` opens it again. A session that never got any input has no session

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, statSync } from 'node:fs';
+import { chmodSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -16,6 +16,23 @@ export function restrictToUser(path: string): void {
   }
   const grant = isFolder ? `*${currentUserSid()}:(OI)(CI)F` : `*${currentUserSid()}:F`;
   execFileSync(windowsTool('icacls.exe'), [path, '/inheritance:r', '/grant:r', grant], { windowsHide: true, stdio: 'ignore' });
+}
+
+// A user file is written whole beside itself and renamed over the old one, so a crash leaves
+// the old file or the new one, never a cut one. It keeps the file's mode.
+export function replaceFile(path: string, data: string | Uint8Array): void {
+  const temp = `${path}.${process.pid}.tmp`;
+  let mode = 0o666;
+  try {
+    mode = statSync(path).mode & 0o777;
+  } catch {}
+  try {
+    writeFileSync(temp, data, { mode });
+    renameSync(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 // Git for Windows puts its own coreutils `whoami` on the PATH, ahead of System32.

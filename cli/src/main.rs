@@ -56,9 +56,7 @@ fn main() -> ExitCode {
         eprintln!("{BAD_THREAD_TOKEN}");
         return ExitCode::from(1);
     };
-    let cwd = std::env::current_dir()
-        .map(|dir| dir.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let cwd = shown_current_dir();
     let home = primum_home();
     let body = json!({ "argv": argv, "cwd": cwd }).to_string();
 
@@ -84,6 +82,26 @@ fn main() -> ExitCode {
             ExitCode::from(EXIT_UNREACHABLE)
         }
     }
+}
+
+/// The folder as the shell shows it, links kept: the server counts a call as a Thread's when
+/// this folder or its real path is inside the Thread worktree, so a link that leads out of a
+/// worktree keeps the reach limit. A Unix shell keeps that form in PWD; Windows keeps it as the
+/// current folder itself.
+fn shown_current_dir() -> String {
+    let Ok(dir) = std::env::current_dir() else {
+        return String::new();
+    };
+    std::env::var_os("PWD")
+        .map(PathBuf::from)
+        .filter(|pwd| pwd.is_absolute() && same_folder(pwd, &dir))
+        .unwrap_or(dir)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
 /// Never waits for a server, never logs, and never prints unless the server answers:

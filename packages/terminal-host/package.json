@@ -5,7 +5,7 @@
   "type": "module",
   "main": "src/main.ts",
   "dependencies": {
-    "@primum/server": "0.1.0",
+    "@primum/server": "*",
     "node-pty": "1.2.0-beta.19"
   }
 }

@@ -1,5 +1,6 @@
+import { mkdirSync, rmSync } from 'node:fs';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isChatBlock, parseChatBlock, type ChatTurn, type StoredTurn } from './chat.ts';
 import { isMergeMethod, type MergeMethod } from './git-host-module.ts';
 import { isProjectIcon, type ProjectIcon } from './project-icon.ts';
@@ -21,7 +22,7 @@ export type Project = {
   createdAt: string;
 };
 
-export type NewProject = Pick<Project, 'name' | 'path' | 'remote' | 'defaultBranch' | 'setupCommand'>;
+export type NewProject = Pick<Project, 'name' | 'path' | 'remote' | 'defaultBranch' | 'setupCommand' | 'askOutward'>;
 
 export type BarSlot = { id: number; pinned: boolean };
 
@@ -48,11 +49,13 @@ export type Thread = {
   // The kind of format the Chat view reader did not know; the Thread then shows the
   // Terminal view. `null` while the reader reads (or the module has none).
   readerDrift: string | null;
+  // Pinned Threads show first in the sidebar. An archive unpins.
+  pinned: boolean;
   createdAt: string;
   archivedAt: string | null;
 };
 
-export type NewThread = Omit<Thread, 'id' | 'state' | 'status' | 'readerDrift' | 'createdAt' | 'archivedAt'> & { tokenHash: string };
+export type NewThread = Omit<Thread, 'id' | 'state' | 'status' | 'readerDrift' | 'pinned' | 'createdAt' | 'archivedAt'> & { tokenHash: string };
 
 export type UndoRecord = { id: number; projectId: number; threadId: number | null; step: string };
 
@@ -82,6 +85,10 @@ export type Store = {
   threadByTokenHash(tokenHash: string): Thread | undefined;
   setReaderDrift(id: number, kind: string): void;
   setThreadBranch(id: number, branch: string): void;
+  // For an Agent that names its session itself, once it has.
+  setThreadAgentSession(id: number, session: string): void;
+  renameThread(id: number, title: string): void;
+  setThreadPinned(id: number, pinned: boolean): void;
   // Keeps one Undo per Project, the last local step; a new one replaces the old one.
   // Ids never repeat, so an old Undo toast never takes back a newer step.
   saveUndo(projectId: number, threadId: number | null, step: string): number;
@@ -149,12 +156,22 @@ const migrations: readonly string[] = [
    ) STRICT;`,
   `ALTER TABLE threads ADD COLUMN archived_at TEXT;`,
   `ALTER TABLE projects ADD COLUMN last_merge_method TEXT CHECK (last_merge_method IN ('merge', 'squash', 'rebase'));`,
+  `ALTER TABLE threads ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1));`,
 ];
+
+// The layout of the store this Primum writes: the number of its migrations.
+export const storeLayout = migrations.length;
+
+// The copy of a store of `layout` that a newer Primum keeps before it changes the layout,
+// so that an update that fails can put the store back.
+export function storeCopyPath(home: string, layout: number): string {
+  return join(home, 'updates', `store-layout-${layout}.sqlite`);
+}
 
 export function openStore(home: string): Store {
   const db = new DatabaseSync(join(home, 'store.sqlite'));
   db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
-  migrate(db);
+  migrate(db, home);
 
   const byPath = db.prepare('SELECT * FROM projects WHERE path = ?');
   const byName = db.prepare('SELECT * FROM projects WHERE name = ?');
@@ -162,8 +179,8 @@ export function openStore(home: string): Store {
   const all = db.prepare('SELECT * FROM projects ORDER BY position, id');
   const names = db.prepare('SELECT name FROM projects');
   const insert = db.prepare(
-    `INSERT INTO projects (name, path, remote, default_branch, setup_command, position, created_at)
-     VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM projects), ?)`,
+    `INSERT INTO projects (name, path, remote, default_branch, setup_command, ask_outward, position, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM projects), ?)`,
   );
   const rename = db.prepare('UPDATE projects SET name = ? WHERE id = ?');
   const setIcon = db.prepare('UPDATE projects SET icon = ? WHERE id = ?');
@@ -180,7 +197,7 @@ export function openStore(home: string): Store {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)`,
   );
   const setState = db.prepare('UPDATE threads SET state = ? WHERE id = ?');
-  const archive = db.prepare("UPDATE threads SET state = 'archived', status = NULL, archived_at = ? WHERE id = ?");
+  const archive = db.prepare("UPDATE threads SET state = 'archived', status = NULL, pinned = 0, archived_at = ? WHERE id = ?");
   const removeSteps = [
     db.prepare('DELETE FROM chat_turns WHERE thread_id IN (SELECT id FROM threads WHERE project_id = ?)'),
     db.prepare('DELETE FROM undo_steps WHERE project_id = ?'),
@@ -192,6 +209,9 @@ export function openStore(home: string): Store {
   const byTokenHash = db.prepare('SELECT * FROM threads WHERE token_hash = ?');
   const setDrift = db.prepare('UPDATE threads SET reader_drift = ? WHERE id = ?');
   const setBranch = db.prepare('UPDATE threads SET branch = ? WHERE id = ?');
+  const setAgentSession = db.prepare('UPDATE threads SET agent_session = ? WHERE id = ?');
+  const setTitle = db.prepare('UPDATE threads SET title = ? WHERE id = ?');
+  const setPinned = db.prepare('UPDATE threads SET pinned = ? WHERE id = ?');
 
   const dropUndoOf = db.prepare('DELETE FROM undo_steps WHERE project_id = ?');
   const insertUndo = db.prepare('INSERT INTO undo_steps (project_id, thread_id, step, created_at) VALUES (?, ?, ?, ?)');
@@ -217,8 +237,8 @@ export function openStore(home: string): Store {
     projectByPath: (path) => one(byPath.get(path)),
     projectByName: (name) => one(byName.get(name)),
     projectNames: () => new Set(names.all().map((row) => String(row['name']))),
-    addProject({ name, path, remote, defaultBranch, setupCommand }) {
-      const { lastInsertRowid } = insert.run(name, path, remote, defaultBranch, setupCommand, new Date().toISOString());
+    addProject({ name, path, remote, defaultBranch, setupCommand, askOutward }) {
+      const { lastInsertRowid } = insert.run(name, path, remote, defaultBranch, setupCommand, askOutward ? 1 : 0, new Date().toISOString());
       const project = one(byId.get(lastInsertRowid));
       if (!project) throw new Error('The store lost the project it just added.');
       return project;
@@ -278,6 +298,15 @@ export function openStore(home: string): Store {
     setThreadBranch(id, branch) {
       setBranch.run(branch, id);
     },
+    setThreadAgentSession(id, session) {
+      setAgentSession.run(session, id);
+    },
+    renameThread(id, title) {
+      setTitle.run(title, id);
+    },
+    setThreadPinned(id, pinned) {
+      setPinned.run(pinned ? 1 : 0, id);
+    },
     saveUndo(projectId, threadId, step) {
       db.exec('BEGIN');
       try {
@@ -325,8 +354,14 @@ export function openStore(home: string): Store {
   };
 }
 
-function migrate(db: DatabaseSync): void {
+function migrate(db: DatabaseSync, home: string): void {
   const version = Number(db.prepare('PRAGMA user_version').get()?.['user_version'] ?? 0);
+  if (version > 0 && version < migrations.length) {
+    const copy = storeCopyPath(home, version);
+    mkdirSync(dirname(copy), { recursive: true });
+    rmSync(copy, { force: true });
+    db.prepare('VACUUM INTO ?').run(copy);
+  }
   for (const [index, step] of migrations.entries()) {
     if (index < version) continue;
     db.exec('BEGIN');
@@ -379,7 +414,7 @@ function toProject(row: Record<string, SQLOutputValue>): Project {
 }
 
 function toThread(row: Record<string, SQLOutputValue>): Thread {
-  const { id, project_id, agent, title, branch, base_branch, worktree, agent_session, state, status, reader_drift, created_at, archived_at } = row;
+  const { id, project_id, agent, title, branch, base_branch, worktree, agent_session, state, status, reader_drift, pinned, created_at, archived_at } = row;
   if (
     typeof id !== 'number' ||
     typeof project_id !== 'number' ||
@@ -392,6 +427,7 @@ function toThread(row: Record<string, SQLOutputValue>): Thread {
     (state !== 'running' && state !== 'stopped' && state !== 'archived') ||
     (status !== null && status !== 'working' && status !== 'finished' && status !== 'needs-me') ||
     (typeof reader_drift !== 'string' && reader_drift !== null) ||
+    (pinned !== 0 && pinned !== 1) ||
     typeof created_at !== 'string' ||
     (typeof archived_at !== 'string' && archived_at !== null)
   ) {
@@ -409,6 +445,7 @@ function toThread(row: Record<string, SQLOutputValue>): Thread {
     state,
     status,
     readerDrift: reader_drift,
+    pinned: pinned === 1,
     createdAt: created_at,
     archivedAt: archived_at,
   };

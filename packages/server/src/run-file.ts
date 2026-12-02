@@ -7,7 +7,7 @@ export type RunFile = { version: 1; pid: number; port: number; token: string; st
 
 export type RunFileName = 'run.json' | 'terminal-host.json';
 
-const claims: DatabaseSync[] = [];
+const claims = new Map<RunFileName, DatabaseSync>();
 
 // Makes this process the only one that may write the run file `name` in this home, for as
 // long as it runs: false when another process holds it. The claim is a lock on a file,
@@ -21,8 +21,13 @@ export function claimRunFile(home: string, name: RunFileName): boolean {
     if (error instanceof Error && 'errcode' in error && error.errcode === sqliteBusy) return false;
     throw error;
   }
-  claims.push(lock);
+  claims.set(name, lock);
   return true;
+}
+
+export function releaseRunFile(name: RunFileName): void {
+  claims.get(name)?.close();
+  claims.delete(name);
 }
 
 const sqliteBusy = 5;

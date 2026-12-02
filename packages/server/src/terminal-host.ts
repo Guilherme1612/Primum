@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { ServerResponse } from 'node:http';
-import { join } from 'node:path';
 import { parseJson, serverSentEvents, sseEvent, startEventStream } from './http-kit.ts';
+import { outsideInstall, programs } from './programs.ts';
 import { answersHealth, readRunFile, type RunFile } from './run-file.ts';
 import {
   parseTerminalSignal, parseTerminalState, type TerminalSignal, type TerminalSize, type TerminalSpec, type TerminalState,
@@ -22,10 +22,13 @@ export type TerminalHost = {
   // Gives the listener the signals of the running host, and of each host that starts later.
   // `lost` runs when a host that it followed ends: its terminals end with it.
   followSignals(listener: (signal: TerminalSignal) => void, lost: () => void): void;
+  // The protocol version of the running host; undefined when none runs, null when it does not say.
+  protocol(): Promise<number | null | undefined>;
+  // Ends the running host, for an update that changes its protocol.
+  quit(): Promise<void>;
 };
 
 const runFileName = 'terminal-host.json';
-const hostMain = join(import.meta.dirname, '..', '..', 'terminal-host', 'src', 'main.ts');
 const startWaitMs = 10_000;
 const callTimeoutMs = 10_000;
 const slowClientBytes = 16 * 1024 * 1024;
@@ -73,7 +76,8 @@ export function linkTerminalHost(home: string): TerminalHost {
     starting ??= (async () => {
       const found = await running();
       if (found) return found;
-      const child = spawn(process.execPath, [hostMain], {
+      const { program, entry } = await outsideInstall(home, programs.terminalHost);
+      const child = spawn(program, [entry], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
@@ -174,10 +178,26 @@ export function linkTerminalHost(home: string): TerminalHost {
       onLost = lost;
       void running();
     },
+    async protocol() {
+      const run = await running();
+      if (!run) return undefined;
+      const { value } = await call(run, 'GET', '/health');
+      return typeof value === 'object' && value !== null && 'protocol' in value && typeof value.protocol === 'number' ? value.protocol : null;
+    },
+    async quit() {
+      const run = await running();
+      if (!run) return;
+      try {
+        process.kill(run.pid);
+      } catch {
+        return;
+      }
+      await ended(run.pid);
+    },
   };
 }
 
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

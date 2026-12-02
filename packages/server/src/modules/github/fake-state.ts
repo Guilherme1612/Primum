@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { FakeRelease } from '../../../test/fake-release.ts';
 import type { MergeMethod } from '../../git-host-module.ts';
 
 export type FakePullRequest = {
@@ -19,6 +20,7 @@ export type FakePullRequest = {
   reviewDecision: string;
 };
 
+// `releases`: the newest is the last.
 export type FakeState = {
   signedIn: boolean;
   methods: MergeMethod[];
@@ -26,6 +28,7 @@ export type FakeState = {
   remote: string | null;
   repoUrl: string;
   pullRequests: FakePullRequest[];
+  releases: FakeRelease[];
   fail: { sub: string; passesFirst: number; stderr: string } | null;
 };
 

@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
-import type { AgentLaunch, AgentModule } from './agent-module.ts';
+import type { AgentLaunch, AgentModule, AgentNotice } from './agent-module.ts';
+import { versionProblem } from './agent-version.ts';
 import { checkBranchName, commitOf, firstErrorLine, gitIn, type Git } from './git.ts';
 import { findProgram, forThread, terminalSpec } from './launch.ts';
 import { refuse, Stop, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
 import { findProject, isFolder, setupLine, type NoParams } from './project.ts';
 import type { Project, Store, Thread } from './store.ts';
-import { terminalIdOfThread, type TerminalSize } from './terminal-protocol.ts';
+import { terminalIdOfThread, threadIdOfTerminal, type TerminalSize } from './terminal-protocol.ts';
 import { newThreadToken } from './thread-token.ts';
 
 const startSize: TerminalSize = { cols: 120, rows: 30 };
@@ -25,7 +26,7 @@ export function parseThreadNew(args: readonly string[]): Parsed<ThreadNewParams>
   const { agent, title, base, branch } = values;
   if (agent === undefined) return { ok: false, problem: 'Missing --agent <agent>.' };
   if (title === undefined) return { ok: false, problem: 'Missing --title <title>.' };
-  const problem = titleProblem(title);
+  const problem = titleProblem(title, 'The --title');
   if (problem) return { ok: false, problem };
   return {
     ok: true,
@@ -43,8 +44,7 @@ export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Ou
   const { store, home, host, modules } = deps;
   const project = findProject(store, params.project);
   const agent = findModule(modules, params.agent);
-  const program = findProgram(agent.command);
-  if (!program) return notInstalled(agent);
+  const program = await programOf(agent, deps);
   if (!isFolder(project.path)) return { result: 'refused', message: `The Main checkout of ${project.name} is gone: ${project.path}` };
 
   const git = gitIn(deps, project.path);
@@ -93,7 +93,8 @@ export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Ou
     };
   }
 
-  const worktree = freeFolder(join(home, 'worktrees', pathPart(project.name), pathPart(branch)), store);
+  const root = deps.settings.current().worktreeFolder ?? join(home, 'worktrees');
+  const worktree = freeFolder(join(root, pathPart(project.name), pathPart(branch)), store);
   const agentSession = randomUUID();
   const setup = project.setupConfirmed ? project.setupCommand : null;
   const spec = terminalSpec({
@@ -107,7 +108,12 @@ export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Ou
   });
   if ('problem' in spec) return { result: 'refused', message: spec.problem };
 
-  mkdirSync(join(worktree, '..'), { recursive: true });
+  const notice = beforeStart(agent, deps);
+  try {
+    mkdirSync(join(worktree, '..'), { recursive: true });
+  } catch (error) {
+    return { result: 'failed', message: `Primum cannot make the folder of the Thread worktree, ${worktree}: ${error instanceof Error ? error.message : String(error)}` };
+  }
   const added = await git.attempt(gitArgs(worktree), worktreeAddTimeoutMs);
   if (added.kind === 'failed') {
     // git makes a new branch before it checks the folder, so a failed add leaves it behind.
@@ -130,6 +136,7 @@ export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Ou
     `Started the Thread ${thread.id} with ${agent.displayName} on ${kind === 'new' ? `the new branch ${branch} from ${baseBranch}` : `the branch ${branch}`}.`,
     `  worktree: ${thread.worktree}`,
     `  setup command: ${setup === null ? setupLine(project) : `${setup} (it runs first, in the terminal)`}`,
+    ...(notice ? [notice.text] : []),
   ];
   try {
     await host.start(terminalIdOfThread(thread.id), forThread({ ...spec, cwd: thread.worktree }, thread.id, token.token));
@@ -144,7 +151,7 @@ export async function threadNew(params: ThreadNewParams, deps: Deps): Promise<Ou
       ].join('\n'),
     };
   }
-  return { result: 'ok', text: lines.join('\n') };
+  return { result: 'ok', text: lines.join('\n'), ...(notice ? { notice: notice.text } : {}) };
 }
 
 // The Thread a Command acts on: the one it names, else the one its call comes from.
@@ -161,6 +168,39 @@ export function parseThreadRef(args: readonly string[], call: Call): Parsed<Thre
 export function threadNumber(text: string): Parsed<number> {
   if (!/^[1-9][0-9]{0,15}$/.test(text)) return { ok: false, problem: `${text} is not a Thread number. Run \`primum thread list\` to see them.` };
   return { ok: true, params: Number(text) };
+}
+
+export type ThreadRenameParams = ThreadRef & { title: string };
+
+export function parseThreadRename(args: readonly string[], call: Call): Parsed<ThreadRenameParams> {
+  const [first, second, ...extra] = args;
+  if (first === undefined || extra.length > 0) return { ok: false, problem: 'Give the new <title>, after the <thread> when you name one.' };
+  const named = second === undefined ? undefined : threadNumber(first);
+  if (named && !named.ok) return named;
+  const title = second ?? first;
+  const problem = titleProblem(title, 'The <title>');
+  if (problem) return { ok: false, problem };
+  return { ok: true, params: { ...call, ...(named ? { thread: named.params } : {}), title: title.trim() } };
+}
+
+export function threadRename({ title, ...ref }: ThreadRenameParams, { store }: Deps): Outcome {
+  const thread = findThread(store, ref);
+  store.renameThread(thread.id, title);
+  return { result: 'ok', text: `Renamed the Thread ${thread.id} to "${title}".` };
+}
+
+export type ThreadPinParams = ThreadRef & { pinned: boolean };
+
+export function parseThreadPin(args: readonly string[], call: Call): Parsed<ThreadPinParams> {
+  const ref = parseThreadRef(args.filter((arg) => arg !== '--off'), call);
+  return ref.ok ? { ok: true, params: { ...ref.params, pinned: !args.includes('--off') } } : ref;
+}
+
+export function threadPin({ pinned, ...ref }: ThreadPinParams, { store }: Deps): Outcome {
+  const thread = findThread(store, ref);
+  if (thread.pinned === pinned) return { result: 'ok', text: `The Thread ${thread.id} is ${pinned ? 'already' : 'not'} pinned.` };
+  store.setThreadPinned(thread.id, pinned);
+  return { result: 'ok', text: `${pinned ? 'Pinned' : 'Unpinned'} the Thread ${thread.id}.` };
 }
 
 export async function threadStop(ref: ThreadRef, { store, host, statuses }: Deps): Promise<Outcome> {
@@ -185,8 +225,7 @@ export async function threadResume(ref: ThreadRef, deps: Deps): Promise<Outcome>
   const stoppedOnError = statuses.waits().some((wait) => wait.threadId === thread.id && wait.card.kind === 'error');
   if (running && !stoppedOnError) return { result: 'refused', message: `The Agent of the Thread ${thread.id} is already running.` };
   const agent = findModule(modules, thread.agent);
-  const program = findProgram(agent.command);
-  if (!program) return notInstalled(agent);
+  const program = await programOf(agent, deps);
   if (!isFolder(thread.worktree)) {
     return { result: 'refused', message: `The Thread worktree of the Thread ${thread.id} is gone: ${thread.worktree}` };
   }
@@ -200,6 +239,7 @@ export async function threadResume(ref: ThreadRef, deps: Deps): Promise<Outcome>
     bin: dirname(deps.primum),
   });
   if ('problem' in spec) return { result: 'refused', message: spec.problem };
+  const notice = beforeStart(agent, deps);
   if (running) {
     store.setThreadState(thread.id, 'stopped');
     await host.stop(terminal);
@@ -210,16 +250,18 @@ export async function threadResume(ref: ThreadRef, deps: Deps): Promise<Outcome>
   store.setThreadTokenHash(thread.id, token.hash);
   store.setThreadState(thread.id, 'running');
   statuses.reset(thread.id);
-  return { result: 'ok', text: `Resumed the Thread ${thread.id} with ${agent.displayName}.` };
+  const text = [`Resumed the Thread ${thread.id} with ${agent.displayName}.`, ...(notice ? [notice.text] : [])].join('\n');
+  return { result: 'ok', text, ...(notice ? { notice: notice.text } : {}) };
 }
 
+// Thread shells stop too, but only the Agents count.
 export async function stopAll(_params: NoParams, { store, host, statuses }: Deps): Promise<Outcome> {
   const running = (await host.list()).filter((terminal) => terminal.running);
   const threads = store.listThreads().filter((thread) => thread.state === 'running');
   for (const thread of threads) store.setThreadState(thread.id, 'stopped');
   await Promise.all(running.map((terminal) => host.stop(terminal.id)));
   for (const thread of threads) statuses.reset(thread.id);
-  const count = running.length;
+  const count = running.filter((terminal) => threadIdOfTerminal(terminal.id) !== undefined).length;
   return { result: 'ok', text: count === 0 ? 'No Agent was running.' : `Stopped ${count} ${count === 1 ? 'Agent' : 'Agents'}.` };
 }
 
@@ -279,11 +321,12 @@ export function readArgs(args: readonly string[], strings: readonly string[], fl
   }
 }
 
-export function titleProblem(title: string): string | undefined {
+// `label` names the title in the problem, such as `The --title`.
+export function titleProblem(title: string, label: string): string | undefined {
   const trimmed = title.trim();
-  if (trimmed === '') return 'The --title is empty.';
-  if (trimmed.length > 200) return 'The --title is longer than 200 letters.';
-  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return 'A --title cannot hold a line break or a tab.';
+  if (trimmed === '') return `${label} is empty.`;
+  if (trimmed.length > 200) return `${label} is longer than 200 letters.`;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return `${label} cannot hold a line break or a tab.`;
   return undefined;
 }
 
@@ -299,11 +342,20 @@ function findModule(modules: readonly AgentModule[], id: string): AgentModule {
   return modules.find((module) => module.id === id) ?? refuse(`There is no Agent ${id}. Pick one of: ${modules.map((module) => module.id).join(', ')}.`);
 }
 
-function notInstalled(agent: AgentModule): Outcome {
-  return {
-    result: 'refused',
-    message: `Primum cannot find ${agent.displayName}: there is no ${agent.command} on the PATH. Install it, then run this again.`,
-  };
+// The Agent's program, when it is on the PATH and new enough.
+async function programOf(agent: AgentModule, { primum }: Deps): Promise<string> {
+  const program =
+    findProgram(agent.command) ??
+    refuse(`Primum cannot find ${agent.displayName}: there is no ${agent.command} on the PATH. Install it, then run this again.`);
+  const tooOld = await versionProblem(agent, program, dirname(primum));
+  if (tooOld) refuse(tooOld);
+  return program;
+}
+
+function beforeStart(agent: AgentModule, { home, primum, log }: Deps): AgentNotice | undefined {
+  const notice = agent.beforeStart?.({ home, primum });
+  if (notice) log.write({ event: 'agent-config', agent: agent.id, result: notice.kind });
+  return notice;
 }
 
 // An Agent's reach is its own Thread: it may name only that one, and with no <thread>
@@ -323,10 +375,20 @@ export function findThread(store: Store, ref: ThreadRef): Thread {
     if (found.state === 'archived') refuse(`The Thread ${thread} is archived; it is read-only.`);
     return found;
   }
-  const here = realPath(cwd);
-  const found = store.listThreads().find((candidate) => candidate.state !== 'archived' && isInside(here, candidate.worktree));
+  const found = threadAt(store, cwd);
   if (!found) throw new Stop({ result: 'usage', message: 'Give the <thread>, or run this inside a Thread worktree.' });
   return found;
+}
+
+// The Thread whose Thread worktree holds `folder`, the deepest one if worktrees nest. The
+// folder counts as written and by its real path: `..`, a short name, another letter case or
+// a link into a worktree leads inside, and a link out of one keeps the Thread's reach.
+export function threadAt(store: Store, folder: string, only: (thread: Thread) => boolean = () => true): Thread | undefined {
+  const forms = [resolve(folder), realPath(folder)];
+  return store
+    .listThreads()
+    .filter((thread) => thread.state !== 'archived' && only(thread) && forms.some((form) => isInside(form, thread.worktree)))
+    .sort((a, b) => b.worktree.length - a.worktree.length)[0];
 }
 
 export function realPath(path: string): string {

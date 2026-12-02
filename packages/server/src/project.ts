@@ -2,6 +2,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { refuse, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
 import { firstErrorLine, gitIn } from './git.ts';
+import { gitHostOf } from './git-host.ts';
 import { isProjectIcon, projectIcons, type ProjectIcon } from './project-icon.ts';
 import { suggestSetupCommand } from './setup-command.ts';
 import type { BarSlot, Project, Store } from './store.ts';
@@ -68,6 +69,7 @@ export async function projectAdd({ path }: ProjectAddParams, deps: Deps): Promis
     };
   }
   const defaultBranch = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(head.stdout)?.[1] ?? null;
+  const host = (await gitHostOf(deps, { path: mainCheckout, remote }))?.module;
 
   const project = store.addProject({
     name: freeName(basename(mainCheckout).replace(/^-+/, '') || 'project', store.projectNames()),
@@ -75,6 +77,7 @@ export async function projectAdd({ path }: ProjectAddParams, deps: Deps): Promis
     remote,
     defaultBranch,
     setupCommand: suggestSetupCommand(mainCheckout),
+    askOutward: host?.asksOutward ?? false,
   });
   return {
     result: 'ok',
@@ -84,6 +87,9 @@ export async function projectAdd({ path }: ProjectAddParams, deps: Deps): Promis
       `  remote: ${project.remote}`,
       `  default branch: ${project.defaultBranch ?? '(unknown)'}`,
       `  setup command: ${setupLine(project)}`,
+      ...(host?.asksOutward
+        ? [`  outward steps: asks first, the default on ${host.displayName} (turn it off with primum project set ${quotedName(project)} --ask-outward off)`]
+        : []),
     ].join('\n'),
   };
 }
@@ -138,8 +144,11 @@ export function projectSet(params: ProjectSetParams, { store }: Deps): Outcome {
 export function setupLine(project: Project): string {
   if (project.setupCommand === null) return project.setupConfirmed ? 'none' : 'none found';
   if (project.setupConfirmed) return project.setupCommand;
-  const name = /^[A-Za-z0-9._-]+$/.test(project.name) ? project.name : `"${project.name}"`;
-  return `${project.setupCommand} (suggested; it runs once you confirm it: primum project set ${name} --confirm-setup)`;
+  return `${project.setupCommand} (suggested; it runs once you confirm it: primum project set ${quotedName(project)} --confirm-setup)`;
+}
+
+function quotedName(project: Project): string {
+  return /^[A-Za-z0-9._-]+$/.test(project.name) ? project.name : `"${project.name}"`;
 }
 
 export type ProjectRenameParams = { project: string; name: string };

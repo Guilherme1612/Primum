@@ -2,6 +2,8 @@
 // the server first fetches from the remote; that fetch is a read, not a Command.
 // git-lanes.ts builds it; the window parses it with `parseGitView`.
 
+import { isCount, isRecord, isText, parseAll } from './parse-kit.ts';
+
 export type LaneCommit = { sha: string; short: string; subject: string; pushed: boolean };
 
 export type LaneChange = { code: string; path: string };
@@ -25,10 +27,6 @@ export type Lane = {
 
 export type GitView = { projectId: number; remote: string; host: string | null; fetchProblem: string | null; lanes: Lane[] };
 
-const isText = (value: unknown): value is string => typeof value === 'string';
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
-
 function parseCommit(value: unknown): LaneCommit | undefined {
   if (!isRecord(value)) return undefined;
   const { sha, short, subject, pushed } = value;
@@ -39,12 +37,6 @@ function parseChange(value: unknown): LaneChange | undefined {
   if (!isRecord(value)) return undefined;
   const { code, path } = value;
   return isText(code) && isText(path) ? { code, path } : undefined;
-}
-
-function parseAll<T>(value: unknown, parse: (item: unknown) => T | undefined): T[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const items = value.map(parse);
-  return items.every((item) => item !== undefined) ? (items as T[]) : undefined;
 }
 
 function parseLane(value: unknown): Lane | undefined {

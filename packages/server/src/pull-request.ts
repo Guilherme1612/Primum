@@ -1,71 +1,19 @@
-import { execFile } from 'node:child_process';
 import { archiveOne, checkArchive, refuseFromInside } from './archive.ts';
+import { gitHostOf, hostRun, type GitHost } from './git-host.ts';
 import {
-  HostFailure, isMergeMethod, mergeMethods, type GitHostModule, type HostContext, type HostResult, type HostRun, type MergeMethod,
+  HostFailure, isMergeMethod, mergeMethods, type HostContext, type MergeMethod,
   type OpenPullRequest, type PullRequest,
 } from './git-host-module.ts';
-import { branchRef, commitOf, count, firstErrorLine, gitIn, isRepoVar, shortSha, type Git } from './git.ts';
+import { branchRef, commitOf, count, firstErrorLine, gitIn, shortSha, type Git } from './git.ts';
 import { onThread, plural, threadOf, type ThreadOf } from './git-kit.ts';
 import { guard, pushBranch } from './git-steps.ts';
 import type { Answer } from './http.ts';
-import { findProgram } from './launch.ts';
 import { refuse, Stop, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
 import { isFolder } from './project.ts';
 import { bodyMost, type PullRequestView } from './pull-request-view.ts';
 import type { Project, Thread } from './store.ts';
 import { parseThreadRef, readArgs, titleProblem, type ThreadRef } from './thread.ts';
 import { saveUndo, undoLine } from './undo.ts';
-
-const hostTimeoutMs = 120_000;
-
-export type GitHost = { module: GitHostModule; repo: string };
-
-// The module that claims the remote of a Project, by the URL as the repo config holds it or
-// as git expands it (`insteadOf`); null when none does.
-export async function gitHostOf(deps: Deps, project: Project): Promise<GitHost | null> {
-  const git = gitIn(deps, project.path);
-  const urls: string[] = [];
-  for (const args of [['config', '--get', `remote.${project.remote}.url`], ['remote', 'get-url', project.remote]] as const) {
-    const found = await git.attempt(args);
-    if (found.kind === 'ok') urls.push(found.stdout.trim());
-  }
-  for (const url of urls) {
-    for (const module of deps.hosts) {
-      const repo = module.claims(url);
-      if (repo !== null) return { module, repo };
-    }
-  }
-  return null;
-}
-
-function hostRun(deps: Deps, module: GitHostModule, cwd: string): HostRun {
-  const program = findProgram(process.platform === 'win32' ? `${module.cli}.exe` : module.cli);
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !isRepoVar(name))), ...module.env };
-  return (words, args = [], input) => {
-    const started = performance.now();
-    const logged = (exit: number | null) => deps.log.write({ event: 'host-cli', host: module.id, sub: words.join(' '), exit, ms: Math.round(performance.now() - started) });
-    if (program === undefined) {
-      logged(null);
-      return Promise.resolve({ kind: 'missing' });
-    }
-    return new Promise<HostResult>((resolve) => {
-      const child = execFile(
-        program,
-        [...words, ...args],
-        { cwd, env, timeout: hostTimeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
-        (error, stdout, stderr) => {
-          const exit = error ? (typeof error.code === 'number' ? error.code : null) : 0;
-          logged(exit);
-          if (!error) resolve({ kind: 'ok', stdout });
-          else if (error.code === 'ENOENT') resolve({ kind: 'missing' });
-          else resolve({ kind: 'failed', exit, stderr: error.killed ? `${module.cli} did not finish in ${hostTimeoutMs / 1000} s.` : stderr });
-        },
-      );
-      child.stdin?.on('error', () => {});
-      child.stdin?.end(input ?? '');
-    });
-  };
-}
 
 type OnHost = { host: GitHost; context: HostContext };
 
@@ -145,7 +93,7 @@ export function parsePrCreate(args: readonly string[], call: Call): Parsed<PrCre
   if (!ref.ok) return ref;
   const title = values['title'];
   if (title === undefined) return { ok: false, problem: 'Give the title of the pull request with --title <text>.' };
-  const problem = titleProblem(title);
+  const problem = titleProblem(title, 'The --title');
   if (problem !== undefined) return { ok: false, problem };
   const body = values['body'] ?? null;
   if (body !== null && body.length > bodyMost) return { ok: false, problem: `A --body is at most ${bodyMost} letters.` };

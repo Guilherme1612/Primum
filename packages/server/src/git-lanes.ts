@@ -2,7 +2,7 @@ import { branchRef, changesOf, commitOf, firstErrorLine, gitIn, shortRef, type G
 import type { GitView, Lane, LaneCommit } from './git-view.ts';
 import { Stop, type Deps, type Outcome } from './outcome.ts';
 import { isFolder } from './project.ts';
-import { gitHostOf } from './pull-request.ts';
+import { gitHostOf } from './git-host.ts';
 import type { Project } from './store.ts';
 
 const fetchTimeoutMs = 120_000;

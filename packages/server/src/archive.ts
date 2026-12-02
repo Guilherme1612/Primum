@@ -184,11 +184,12 @@ function findNested(root: string, rel: string, nested: Set<string>, links: Set<s
 // removes only the Thread's own registration and deletes no file git could not check; what
 // it gives back names a folder it left.
 export async function archiveOne(deps: Deps, project: Project, thread: Thread): Promise<string | undefined> {
-  const { store, host, statuses } = deps;
+  const { store, host, statuses, shells } = deps;
   const terminal = terminalIdOfThread(thread.id);
   store.setThreadState(thread.id, 'stopped');
   await host.stop(terminal);
   statuses.reset(thread.id);
+  await shells.close(thread.id);
   const main = isFolder(project.path) ? gitIn(deps, project.path) : undefined;
   const isOwn = (worktree: Worktree) => samePlace(worktree.path, thread.worktree);
   let left: string | undefined;

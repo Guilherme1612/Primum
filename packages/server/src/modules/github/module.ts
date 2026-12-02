@@ -1,6 +1,11 @@
-import { HostFailure, isMergeMethod, mergeMethods, type Check, type CheckState, type GitHostModule, type HostContext, type MergeMethod } from '../../git-host-module.ts';
-import { maskUrlCredentials } from '../../git.ts';
+import { isMergeMethod, mergeMethods, type Check, type CheckState, type GitHostModule, type HostContext, type MergeMethod } from '../../git-host-module.ts';
+import { hostReader, isRecord, type Json } from '../../host-reader.ts';
+import type { ReleaseSource } from '../../update.ts';
 
+const { must, drift, parseJson, record, text, list, id } = hostReader('gh', {
+  missing: 'Primum could not find gh, the GitHub CLI.',
+  drift: 'gh answered in a shape Primum does not know. Update gh, then run this again.',
+});
 const hostname = 'github.com';
 const name = /^[A-Za-z0-9_.-]+$/;
 const listFields = [
@@ -13,7 +18,13 @@ export const github: GitHostModule = {
   id: 'github',
   displayName: 'GitHub',
   cli: 'gh',
-  env: { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_NO_EXTENSION_UPDATE_NOTIFIER: '1' },
+  start(find) {
+    const program = find(process.platform === 'win32' ? 'gh.exe' : 'gh');
+    return program === undefined ? undefined : { program, args: [] };
+  },
+  versionArgs: ['--version'],
+  env: { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_NO_EXTENSION_UPDATE_NOTIFIER: '1', GH_TELEMETRY: 'false' },
+  asksOutward: false,
   claims,
   async check({ run }) {
     const status = await run(['auth', 'status'], [`--hostname=${hostname}`, '--active']);
@@ -46,6 +57,24 @@ export const github: GitHostModule = {
   },
 };
 
+// Where Primum publishes its own releases.
+const releaseRepo = 'Guilherme1612/primum';
+
+export const githubReleases: ReleaseSource = {
+  async read(run, tag) {
+    const args = [...(tag === null ? [] : [tag]), '-R', releaseRepo, '--json=tagName,body,assets'];
+    const shown = record(parseJson(await must({ run, repo: releaseRepo }, ['release', 'view'], args)));
+    return {
+      tag: text(shown['tagName']),
+      notes: typeof shown['body'] === 'string' ? shown['body'] : '',
+      assets: list(shown['assets']).map((asset) => text(record(asset)['name'])),
+    };
+  },
+  async download(run, tag, name, folder) {
+    await must({ run, repo: releaseRepo }, ['release', 'download'], [tag, '-R', releaseRepo, `--pattern=${name}`, `--dir=${folder}`, '--clobber']);
+  },
+};
+
 function claims(remoteUrl: string): string | null {
   const scp = /^(?:[^@/:]+@)?github\.com:([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(remoteUrl);
   let parts: (string | undefined)[];
@@ -66,50 +95,8 @@ function claims(remoteUrl: string): string | null {
   return `${hostname}/${owner}/${repo}`;
 }
 
-async function must(context: HostContext, words: readonly [string, ...string[]], args: readonly string[], input?: string): Promise<string> {
-  const result = await context.run(words, args, input);
-  if (result.kind === 'ok') return result.stdout;
-  if (result.kind === 'missing') throw new HostFailure('Primum could not find gh, the GitHub CLI.');
-  const line = result.stderr.split(/\r?\n/).map((text) => text.trim()).find((text) => text !== '') ?? `it exited with ${result.exit ?? 'no code'}`;
-  throw new HostFailure(`gh ${words.join(' ')} failed: ${maskUrlCredentials(line).slice(0, 500)}`);
-}
-
-function drift(): HostFailure {
-  return new HostFailure('gh answered in a shape Primum does not know. Update gh, then run this again.');
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw drift();
-  }
-}
-
-type Json = Record<string, unknown>;
-
-function isRecord(value: unknown): value is Json {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function record(value: unknown): Json {
-  if (!isRecord(value)) throw drift();
-  return value;
-}
-
-function text(value: unknown): string {
-  if (typeof value !== 'string') throw drift();
-  return value;
-}
-
 function flag(value: unknown): boolean {
   if (typeof value !== 'boolean') throw drift();
-  return value;
-}
-
-function list(value: unknown): unknown[] {
-  if (value === null) return [];
-  if (!Array.isArray(value)) throw drift();
   return value;
 }
 
@@ -133,11 +120,10 @@ type Listed = {
 
 function parseListed(value: unknown): Listed {
   const item = record(value);
-  const { number, state } = item;
-  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) throw drift();
+  const { state } = item;
   if (state !== 'OPEN' && state !== 'MERGED' && state !== 'CLOSED') throw drift();
   return {
-    number,
+    number: id(item['number']),
     url: text(item['url']),
     title: text(item['title']),
     body: text(item['body']),

@@ -25,15 +25,24 @@ export type HookReport = {
   // The Agent went on past every wait of `from`: a new prompt, a turn's end, a subagent's end.
   movedOn?: boolean;
   ask?: Ask;
+  // The `ask.id` of an ask that was answered outside Primum.
+  answered?: string;
   error?: { reason: string; text: string };
 };
 
+// An Agent names its asks by one of `key` and `id`, never both.
 export type Ask = {
   card: AskCard;
   // The `tool.key` of the call it asks about.
   key?: string;
-  // Set when the hook call waits for the answer: what the hook prints for each answer.
+  // The Agent's own name for the ask: a second report with this id is the same card.
+  id?: string;
+  // Set when Primum waits for the answer: what goes back for each answer.
   reply?(answer: Answer): string;
+  // A waiting hook call is held up to `holdLimitMs` in thread-status.ts. `untimed`: the
+  // answer goes back through the Agent's own API, which takes it at any time, so the hold
+  // has no time limit.
+  untimed?: boolean;
 };
 
 // What a card shows. An empty `tool` or an empty `questions` list: only the Terminal view
@@ -72,6 +81,9 @@ export type AgentModule = {
   // checked). A hook entry that can ask must let the hook run longer than Primum holds it
   // (`holdLimitMs` in thread-status.ts).
   hookReport?(event: string, input: unknown): HookReport | undefined;
+  // A line a Thread shows until the first hook call of its Agent arrives, for an Agent that
+  // skips Primum's hooks until the user trusts them.
+  hookHint?: string;
   // What the terminal title says, for an Agent that sends neither hooks nor OSC 7501.
   titleSignal?(title: string): AgentSignal | undefined;
   // Draws the Chat view; a Thread whose module has none opens in the Terminal view.
@@ -87,6 +99,31 @@ export type AgentModule = {
   // The `/` commands that open a menu only the terminal draws: `always`, or `bare` when
   // only the command with no argument does.
   menuCommands?: Readonly<Record<string, 'always' | 'bare'>>;
+  // The oldest version Primum starts: it runs `<command> <args>` and reads the first
+  // version number it prints. `update` is the command that updates the Agent.
+  version?: { args: readonly string[]; minimum: string; update: string };
+  // Runs before each start and each resume of this Agent's Threads, so it must leave the
+  // same end state each time. It never throws.
+  beforeStart?(setup: { home: string; primum: string }): AgentNotice | undefined;
+  // For an Agent that reports through its own server rather than hooks: called once when
+  // Primum starts, it watches that server for as long as Primum runs.
+  watch?(context: AgentWatch): void;
+};
+
+// `changed`: `beforeStart` changed something of the user's, which the user hears about
+// once; `hint`: it could not, and says why.
+export type AgentNotice = { kind: 'changed' | 'hint'; text: string };
+
+export type AgentWatch = {
+  // The Threads of this Agent that run now.
+  threads(): number[];
+  // The running Thread of this Agent whose Thread worktree holds `folder`.
+  threadAt(folder: string): number | undefined;
+  report(threadId: number, report: HookReport, closed: AbortSignal): void;
+  // The Agent's own id of the Thread's session, which `resumeArgs` gets as `sessionId`.
+  sessionStarted(threadId: number, session: string): void;
+  // `failed`: it could not connect, written once until it connects again.
+  log(step: 'connected' | 'lost' | 'failed'): void;
 };
 
 // What one hook call does to the Chat view: a change to one turn (by the Agent's id of

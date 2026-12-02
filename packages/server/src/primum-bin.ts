@@ -1,18 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Log } from './log.ts';
-
-const program = process.platform === 'win32' ? 'primum.exe' : 'primum';
-const carried = join(import.meta.dirname, '..', '..', '..', 'cli', 'target', 'debug', program);
+import { bundled, programs } from './programs.ts';
 
 export function installPrimum(home: string, log: Log): string {
   const bin = join(home, 'bin');
-  const target = join(bin, program);
-  if (!existsSync(carried)) {
+  const target = join(bin, bundled.primum);
+  if (!existsSync(programs.primum)) {
     log.write({ event: 'primum-install', result: 'missing' });
     return target;
   }
-  const content = readFileSync(carried);
+  const content = readFileSync(programs.primum);
   if (existsSync(target) && readFileSync(target).equals(content)) return target;
   try {
     mkdirSync(bin, { recursive: true });

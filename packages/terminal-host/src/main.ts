@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { primumHome } from '@primum/server/home';
 import { bearerCheck, readJson, send, sseEvent, startEventStream } from '@primum/server/http-kit';
-import { openLog } from '@primum/server/log';
+import { logProcess, openLog } from '@primum/server/log';
 import { claimRunFile, readRunFile, removeRunFileIfOurs, writeRunFile } from '@primum/server/run-file';
 import {
   isTerminalId, parseTerminalInput, parseTerminalSize, parseTerminalSpec, protocolVersion,
@@ -24,6 +24,7 @@ if (!claimRunFile(home, runFileName)) {
 }
 
 const log = openLog(home, 'terminal-host');
+logProcess(log);
 const terminals = openTerminals(home, log);
 const token = randomBytes(32).toString('hex');
 const authorized = bearerCheck(token);

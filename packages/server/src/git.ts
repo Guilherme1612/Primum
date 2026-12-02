@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import type { Log } from './log.ts';
+import { maskUrlCredentials, scrub, type Log } from './log.ts';
 import { refuse, Stop, type Deps } from './outcome.ts';
 import type { Project } from './store.ts';
 
@@ -42,7 +42,8 @@ function runGit(
       { cwd, env: gitEnv, timeout: timeoutMs, windowsHide: true, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         const exit = error ? (typeof error.code === 'number' ? error.code : null) : 0;
-        log.write({ event: 'git', sub: args[0], exit, ms: Math.round(performance.now() - started) });
+        const said = error && stderr.trim() !== '' ? { error: scrub(firstErrorLine(stderr)) } : {};
+        log.write({ event: 'git', sub: args[0], exit, ms: Math.round(performance.now() - started), ...said });
         if (!error) resolve({ kind: 'ok', stdout });
         else if (error.code === 'ENOENT') resolve({ kind: 'missing' });
         else resolve({ kind: 'failed', stderr: error.killed ? `git did not finish in ${timeoutMs / 1000} s.` : stderr });
@@ -131,8 +132,4 @@ export function firstErrorLine(stderr: string): string {
   const lines = stderr.split(/\r?\n/).filter((text) => text.trim() !== '');
   const line = lines.find((text) => /^(fatal|error):|^\s*!/.test(text)) ?? lines[0];
   return line ? maskUrlCredentials(line.trim()) : '(git gave no error text)';
-}
-
-export function maskUrlCredentials(text: string): string {
-  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1');
 }

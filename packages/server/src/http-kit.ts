@@ -13,12 +13,12 @@ function digest(text: string): Buffer {
   return createHash('sha256').update(text).digest();
 }
 
-export async function readJson(request: IncomingMessage): Promise<{ tooLarge: true } | { tooLarge: false; value: unknown }> {
-  const body = await readBody(request);
+export async function readJson(request: IncomingMessage, limit = bodyLimit): Promise<{ tooLarge: true } | { tooLarge: false; value: unknown }> {
+  const body = await readBody(request, limit);
   return body === undefined ? { tooLarge: true } : { tooLarge: false, value: parseJson(body) };
 }
 
-function readBody(request: IncomingMessage): Promise<string | undefined> {
+function readBody(request: IncomingMessage, bodyLimit: number): Promise<string | undefined> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;

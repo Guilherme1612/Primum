@@ -1,14 +1,10 @@
-import type { Answer, AskCard, HookReport, Question } from '../../agent-module.ts';
+import type { Answer, AskCard, HookReport } from '../../agent-module.ts';
 import { clip } from '../../chat.ts';
+import { callKey, fieldsOf, permissionDecision, questionsOf, toolOf, type Fields } from '../hook-kit.ts';
 import { detailOf } from './reader.ts';
 
 // `PermissionRequest` comes for an Approval request and for `AskUserQuestion`, with no
 // `tool_use_id`, so it pairs with its `PreToolUse` by tool name and input.
-
-type Fields = Record<string, unknown>;
-
-const fieldsOf = (value: unknown): Fields =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Fields) : {};
 
 const commandTools = new Set(['Bash', 'PowerShell']);
 const editTools = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -53,17 +49,6 @@ function subagentOf(fields: Fields): HookReport['from'] {
   return typeof id === 'string' && id !== '' ? { id, type: typeof type === 'string' ? type : '' } : undefined;
 }
 
-function callKey(fields: Fields): string | undefined {
-  const name = fields['tool_name'];
-  return typeof name === 'string' ? `${name}\n${JSON.stringify(fields['tool_input'] ?? null)}` : undefined;
-}
-
-function toolOf(fields: Fields, ended: boolean): HookReport['tool'] {
-  const id = fields['tool_use_id'];
-  const key = callKey(fields);
-  return typeof id === 'string' && key !== undefined ? { id, key, ended } : undefined;
-}
-
 function permissionAsk(fields: Fields): NonNullable<HookReport['ask']> {
   const key = callKey(fields);
   const card: AskCard = fields['tool_name'] === 'AskUserQuestion' ? questionCard(fields) : approvalCard(fields);
@@ -80,46 +65,22 @@ function approvalCard(fields: Fields): AskCard {
 }
 
 function questionCard(fields: Fields): AskCard {
-  const raw = fieldsOf(fields['tool_input'])['questions'];
-  const questions: Question[] = [];
-  for (const item of Array.isArray(raw) ? raw : []) {
-    const { question, header, multiSelect, options } = fieldsOf(item);
-    if (typeof question !== 'string' || !Array.isArray(options)) return { kind: 'question', questions: [] };
-    const parsed = options.map((option) => {
-      const { label, description } = fieldsOf(option);
-      return typeof label === 'string' ? { label, description: typeof description === 'string' ? description : '' } : undefined;
-    });
-    if (parsed.length === 0 || parsed.some((option) => option === undefined)) return { kind: 'question', questions: [] };
-    questions.push({
-      question,
-      header: typeof header === 'string' ? header : '',
-      multiSelect: multiSelect === true,
-      options: parsed as Question['options'],
-    });
-  }
-  return { kind: 'question', questions };
+  return { kind: 'question', questions: questionsOf(fieldsOf(fields['tool_input'])['questions'], 'multiSelect') };
 }
 
 // An answer to a question is an allow whose `updatedInput` adds `answers`: each
 // question's text to its picked labels, joined with ", " when it takes more than one.
 function decision(card: AskCard, toolInput: Fields, answer: Answer): string {
-  let chosen: Fields;
-  if (answer.kind === 'deny') {
-    chosen = { behavior: 'deny', ...(answer.message ? { message: answer.message } : {}) };
-  } else if (card.kind === 'approval' && answer.kind === 'allow') {
-    chosen = { behavior: 'allow' };
-  } else if (card.kind === 'question' && answer.kind === 'choose') {
-    const answers = Object.fromEntries(
-      card.questions.map((question, index) => [
-        question.question,
-        (answer.picks[index] ?? []).map((pick) => question.options[pick]?.label ?? '').join(', '),
-      ]),
-    );
-    chosen = { behavior: 'allow', updatedInput: { ...toolInput, answers } };
-  } else {
-    return '';
-  }
-  return JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: chosen } });
+  if (answer.kind === 'deny') return permissionDecision({ behavior: 'deny', message: answer.message });
+  if (card.kind === 'approval' && answer.kind === 'allow') return permissionDecision({ behavior: 'allow' });
+  if (card.kind !== 'question' || answer.kind !== 'choose') return '';
+  const answers = Object.fromEntries(
+    card.questions.map((question, index) => [
+      question.question,
+      (answer.picks[index] ?? []).map((pick) => question.options[pick]?.label ?? '').join(', '),
+    ]),
+  );
+  return permissionDecision({ behavior: 'allow', updatedInput: { ...toolInput, answers } });
 }
 
 const endedTask = new Set(['completed', 'failed', 'killed', 'cancelled', 'stopped']);

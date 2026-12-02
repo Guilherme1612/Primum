@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import { delimiter, extname, isAbsolute, join } from 'node:path';
 import type { AgentModule } from './agent-module.ts';
 import { isRepoVar } from './git.ts';
+import { bundleVariable } from './programs.ts';
 import type { TerminalSize, TerminalSpec } from './terminal-protocol.ts';
 
 const windows = process.platform === 'win32';
@@ -37,22 +38,36 @@ export type Launch = {
 export function terminalSpec(launch: Launch): TerminalSpec | { problem: string } {
   const env = agentEnv(launch.module, launch.bin);
   const base = { cwd: launch.worktree, env, ...launch.size };
+  if (launch.setup === null) {
+    const command = commandFor(launch.program, launch.args);
+    if ('problem' in command) return command;
+    return { ...base, file: command.file, args: command.verbatim ? command.args.join(' ') : command.args };
+  }
   if (!windows) {
-    if (launch.setup === null) return { ...base, file: launch.program, args: [...launch.args] };
     return { ...base, file: '/bin/sh', args: ['-c', `${launch.setup} && exec "$0" "$@"`, launch.program, ...launch.args] };
   }
-  const batch = /^\.(cmd|bat)$/i.test(extname(launch.program));
-  if (launch.setup === null && !batch) return { ...base, file: launch.program, args: [...launch.args] };
+  const agent = cmdLine([launch.program, ...launch.args]);
+  if (typeof agent !== 'string') return agent;
+  return { ...base, file: comSpec(), args: `/d /s /c "${launch.setup} && ${agent}"` };
+}
 
-  // cmd.exe reads one command line, so every argument goes in double quotes; a quote
-  // or a percent sign inside one would change what cmd runs.
-  const words = [launch.program, ...launch.args];
+// How to start `program` with no shell. On Windows a batch file runs through cmd.exe, whose
+// arguments are then one quoted command line that must reach it as it is (`verbatim`).
+export function commandFor(program: string, args: readonly string[]): { file: string; args: string[]; verbatim: boolean } | { problem: string } {
+  if (!windows || !isBatch(program)) return { file: program, args: [...args], verbatim: false };
+  const line = cmdLine([program, ...args]);
+  if (typeof line !== 'string') return line;
+  return { file: comSpec(), args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
+}
+
+const isBatch = (program: string) => /^\.(cmd|bat)$/i.test(extname(program));
+
+// cmd.exe reads one command line, so every argument goes in double quotes; a quote or a
+// percent sign inside one would change what cmd runs.
+function cmdLine(words: readonly string[]): string | { problem: string } {
   const unsafe = words.find((word) => /["%\r\n]/.test(word));
   if (unsafe !== undefined) return { problem: `Primum cannot pass ${JSON.stringify(unsafe)} to cmd.exe.` };
-  const agent = words.map((word) => `"${word}"`).join(' ');
-  const line = launch.setup === null ? agent : `${launch.setup} && ${agent}`;
-  const cmd = process.env['ComSpec'] || join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmd.exe');
-  return { ...base, file: cmd, args: `/d /s /c "${line}"` };
+  return words.map((word) => `"${word}"`).join(' ');
 }
 
 // The variables that tie a terminal to its Thread. A `primum` call or a hook from inside
@@ -61,25 +76,45 @@ export function forThread(spec: TerminalSpec, threadId: number, token: string): 
   return { ...spec, env: { ...spec.env, PRIMUM_THREAD: String(threadId), PRIMUM_THREAD_TOKEN: token } };
 }
 
-// Primum's own environment, minus what would make Electron's binary act as Node, what ties
-// git to one repo, and what leaks from an Agent that Primum itself runs in, plus what the module asks for, with
-// `primum` first on the PATH.
-export function agentEnv(module: AgentModule, bin: string): Record<string, string> {
-  const nested = module.nestedEnv && process.env[module.nestedEnv.marker] !== undefined ? module.nestedEnv.remove : [];
-  const removed = (key: string) => {
-    const name = key.toUpperCase();
-    if (name === 'ELECTRON_RUN_AS_NODE' || isRepoVar(name)) return true;
-    return nested.some((pattern) => (pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern));
-  };
+// Primum's own environment, minus what would make Electron's binary act as Node, what points
+// Primum at its installed programs (a Primum test in a Thread must run from source) and what
+// ties git to one repo, with `primum` first on the PATH. A Thread shell runs in it.
+export function primumEnv(bin: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !removed(key)) env[key] = value;
+    const name = key.toUpperCase();
+    if (value !== undefined && name !== 'ELECTRON_RUN_AS_NODE' && name !== bundleVariable && !isRepoVar(name)) env[key] = value;
   }
-  Object.assign(env, module.env);
   // Windows spells it `Path`, and a second spelling would make a second variable.
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
   env[pathKey] = env[pathKey] ? `${bin}${delimiter}${env[pathKey]}` : bin;
   return env;
+}
+
+// `primumEnv`, minus what leaks from an Agent that Primum itself runs in, plus what the module
+// asks for.
+export function agentEnv(module: AgentModule, bin: string): Record<string, string> {
+  const env = primumEnv(bin);
+  if (module.nestedEnv && process.env[module.nestedEnv.marker] !== undefined) {
+    const nested = module.nestedEnv.remove;
+    for (const key of Object.keys(env)) {
+      const name = key.toUpperCase();
+      if (nested.some((pattern) => (pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern))) delete env[key];
+    }
+  }
+  return { ...env, ...module.env };
+}
+
+// The user's own shell for a Thread shell: the one ComSpec names on Windows, else SHELL. It
+// gets no thread token, so a `primum` call from it acts as the Thread while it runs inside the
+// Thread worktree, and has the user's rights elsewhere.
+export function shellSpec(worktree: string, size: TerminalSize, bin: string): TerminalSpec {
+  const file = windows ? comSpec() : process.env['SHELL'] || '/bin/sh';
+  return { file, args: [], cwd: worktree, env: primumEnv(bin), ...size };
+}
+
+function comSpec(): string {
+  return process.env['ComSpec'] || join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'cmd.exe');
 }
 
 function isFile(path: string): boolean {

@@ -53,12 +53,24 @@ export type PullRequestChange = { title: string; body: string | null; draft: boo
 // message says what went wrong in plain words; the core shows it without its control characters.
 export class HostFailure extends Error {}
 
+// `find` gives the full path of a file on the PATH, or of a full path that is a file.
+export type FindProgram = (file: string) => string | undefined;
+
+// A program the core starts with no shell, and the arguments that go before the sub-command.
+export type HostStart = { program: string; args: readonly string[] };
+
 export type GitHostModule = {
   id: string;
   displayName: string;
-  // The program name, without `.exe`.
+  // The program name the user knows, for messages.
   cli: string;
+  // How to start the CLI with no shell; undefined when it is not installed.
+  start(find: FindProgram): HostStart | undefined;
+  // The arguments that make the CLI print its version on the first line, with no network call.
+  versionArgs: readonly string[];
   env: Readonly<Record<string, string>>;
+  // Whether a new Project whose remote this module claims asks before Outward steps.
+  asksOutward: boolean;
   // The module's own name for the repo behind a remote URL, or null when the URL is not its host's.
   claims(remoteUrl: string): string | null;
   check(context: HostContext): Promise<HostCheck>;

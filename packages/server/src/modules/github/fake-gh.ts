@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { FakeRelease } from '../../../test/fake-release.ts';
 import { fakeCallsFile, readFakeState, writeFakeState, type FakePullRequest, type FakeState } from './fake-state.ts';
 
 const [folder = '', ...args] = process.argv.slice(2);
@@ -26,6 +27,8 @@ function answer(): number {
     return say(JSON.stringify({ mergeCommitAllowed: methods.includes('merge'), squashMergeAllowed: methods.includes('squash'), rebaseMergeAllowed: methods.includes('rebase') }));
   }
   if (first === 'api') return say(JSON.stringify(state.rules));
+  if (first === 'release' && second === 'view') return releaseView();
+  if (first === 'release' && second === 'download') return releaseDownload();
   if (first !== 'pr') return fail(`fake gh: unknown command ${first ?? ''}`);
   switch (second) {
     case 'list':
@@ -128,6 +131,27 @@ function merge(): number {
   }
   change(pr.number, { state: 'MERGED', headRefOid: head, closedAt: new Date().toISOString() });
   return say(`Merged pull request #${pr.number}`);
+}
+
+function released(): FakeRelease | undefined {
+  const tag = args[2];
+  return tag === undefined || tag.startsWith('-') ? state.releases.at(-1) : state.releases.find((release) => release.tag === tag);
+}
+
+function releaseView(): number {
+  const release = released();
+  if (!release) return fail('release not found');
+  return say(JSON.stringify({ tagName: release.tag, body: release.body, assets: release.assets.map(({ name, content }) => ({ name, size: content.length })) }));
+}
+
+// It writes the asset under the name the release gives, as the real one does.
+function releaseDownload(): number {
+  const release = released();
+  if (!release) return fail('release not found');
+  const asset = release.assets.find(({ name }) => name === option('--pattern'));
+  if (!asset) return fail('no assets match the file pattern');
+  writeFileSync(join(option('--dir') ?? '.', asset.name), asset.content);
+  return 0;
 }
 
 function option(name: string): string | undefined {

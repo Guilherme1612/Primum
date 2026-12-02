@@ -62,6 +62,30 @@ export function threadIdOfTerminal(id: string): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
+// The Thread shell: the second terminal of a Thread, with no Agent in it.
+export function shellIdOfThread(threadId: number): string {
+  return `shell-${threadId}`;
+}
+
+export function threadIdOfShell(id: string): number | undefined {
+  const match = /^shell-([1-9][0-9]{0,15})$/.exec(id);
+  return match ? Number(match[1]) : undefined;
+}
+
+// Which terminal of a Thread: the one its Agent runs in, or its Thread shell.
+export const terminalKinds = ['agent', 'shell'] as const;
+export type TerminalKind = (typeof terminalKinds)[number];
+
+// The server route the window reads one terminal of a Thread from; `/input` and `/resize`
+// follow it.
+export function terminalRoute(threadId: number, kind: TerminalKind): string {
+  return `/threads/${threadId}/${kind === 'agent' ? 'terminal' : 'shell'}`;
+}
+
+export function terminalIdOf(kind: TerminalKind, threadId: number): string {
+  return kind === 'agent' ? terminalIdOfThread(threadId) : shellIdOfThread(threadId);
+}
+
 export function parseTerminalSpec(value: unknown): TerminalSpec | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const { file, args, cwd, env, cols, rows } = value as Record<string, unknown>;

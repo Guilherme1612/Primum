@@ -1,3 +1,4 @@
+import type { CommandInfo } from './commands-view.ts';
 import type { Call, Deps, Outcome, Parsed } from './outcome.ts';
 import {
   parseNoArgs, parseProjectAdd, parseProjectIcon, parseProjectMove, parseProjectPin, parseProjectRename, parseProjectSet,
@@ -5,8 +6,11 @@ import {
 } from './project.ts';
 import { projectIcons } from './project-icon.ts';
 import {
-  parseThreadList, parseThreadNew, parseThreadRef, stopAll, threadList, threadNew, threadResume, threadStop,
+  parseThreadList, parseThreadNew, parseThreadPin, parseThreadRef, parseThreadRename, stopAll, threadList, threadNew, threadPin,
+  threadRename, threadResume, threadStop,
 } from './thread.ts';
+import { parseSettingsSet, settingsKeyHelp } from './settings.ts';
+import { shellOpen } from './shell.ts';
 import {
   branchCreate, branchDelete, branchRename, commit, discard, mergeBase, parseBranchCreate, parseBranchDelete, parseBranchRename,
   parseCommit, parseRevert, parseYesThread, push, rebase, revert,
@@ -17,6 +21,8 @@ import { parseThreadSend, threadSend } from './thread-send.ts';
 import { parseThreadArchive, threadArchive } from './archive.ts';
 import { parseProjectRemove, projectRemove } from './project-remove.ts';
 import { parsePrCreate, parsePrMerge, prCreate, prMerge, prStatus } from './pull-request.ts';
+import { diagnosticsSave, diagnosticsSummary, parseDiagnosticsSave } from './diagnostics.ts';
+import { parseUpdateInstall, updateInstall } from './update.ts';
 
 type Invoke = (args: readonly string[], call: Call, deps: Deps) => Promise<Outcome>;
 
@@ -31,7 +37,7 @@ export type Entry = {
   kind: 'command' | 'read';
   reach: Reach;
   examples?: readonly string[];
-  invoke?: Invoke;
+  invoke: Invoke;
 };
 
 function built<P>(
@@ -124,8 +130,24 @@ export const commandTable: readonly Entry[] = [
     ],
     invoke: built(parseThreadNew, threadNew),
   },
-  { words: ['thread', 'rename'], usage: 'primum thread rename [<thread>] <title>', summary: 'Rename a Thread.', kind: 'command', reach: 'own-thread' },
-  { words: ['thread', 'pin'], usage: 'primum thread pin [<thread>] [--off]', summary: 'Pin or unpin a Thread in the sidebar.', kind: 'command', reach: 'own-thread' },
+  {
+    words: ['thread', 'rename'],
+    usage: 'primum thread rename [<thread>] <title>',
+    summary: 'Rename a Thread.',
+    kind: 'command',
+    reach: 'own-thread',
+    examples: ['primum thread rename 3 "Fix the login page"', 'primum thread rename "Fix the login page"   (inside a Thread worktree)'],
+    invoke: built(parseThreadRename, threadRename),
+  },
+  {
+    words: ['thread', 'pin'],
+    usage: 'primum thread pin [<thread>] [--off]',
+    summary: 'Pin or unpin a Thread in the sidebar.',
+    kind: 'command',
+    reach: 'own-thread',
+    examples: ['primum thread pin 3', 'primum thread pin 3 --off'],
+    invoke: built(parseThreadPin, threadPin),
+  },
   {
     words: ['thread', 'send'],
     usage: 'primum thread send [<thread>] <text>',
@@ -190,7 +212,15 @@ export const commandTable: readonly Entry[] = [
     examples: ['primum stop --all'],
     invoke: built(parseNoArgs, stopAll),
   },
-  { words: ['shell', 'open'], usage: 'primum shell open [<thread>]', summary: 'Open the Thread shell of a Thread.', kind: 'command', reach: 'own-thread' },
+  {
+    words: ['shell', 'open'],
+    usage: 'primum shell open [<thread>]',
+    summary: 'Open the Thread shell of a Thread: your own shell in its Thread worktree. A Thread has one at most.',
+    kind: 'command',
+    reach: 'own-thread',
+    examples: ['primum shell open 3'],
+    invoke: built(parseThreadRef, shellOpen),
+  },
   {
     words: ['branch', 'create'],
     usage: 'primum branch create <project> <name> [--from <branch>]',
@@ -310,7 +340,15 @@ export const commandTable: readonly Entry[] = [
     examples: ['primum pr merge 3', 'primum pr merge 3 --method squash --yes'],
     invoke: built(parsePrMerge, prMerge),
   },
-  { words: ['settings', 'set'], usage: 'primum settings set <key> <value>', summary: 'Change one user setting.', kind: 'command', reach: 'user' },
+  {
+    words: ['settings', 'set'],
+    usage: 'primum settings set <key> <value>',
+    summary: 'Change one user setting in settings.json.',
+    kind: 'command',
+    reach: 'user',
+    examples: [...settingsKeyHelp],
+    invoke: built(parseSettingsSet, (params, deps) => deps.settings.set(params)),
+  },
   {
     words: ['project', 'list'],
     usage: 'primum project list',
@@ -329,8 +367,33 @@ export const commandTable: readonly Entry[] = [
     examples: ['primum thread list', 'primum thread list Primum'],
     invoke: built(parseThreadList, threadList),
   },
-  { words: ['diagnostics', 'save'], usage: 'primum diagnostics save [--crash-dumps]', summary: 'Write a Diagnostics bundle to the Downloads folder.', kind: 'read', reach: 'anyone' },
-  { words: ['diagnostics', 'summary'], usage: 'primum diagnostics summary', summary: 'Print the speed and failure numbers of the last 7 days.', kind: 'read', reach: 'anyone' },
+  {
+    words: ['diagnostics', 'save'],
+    usage: 'primum diagnostics save [--crash-dumps]',
+    summary: 'Write a Diagnostics bundle to the Downloads folder: the logs of the last 3 days, the versions and settings.json. It sends nothing.',
+    kind: 'read',
+    reach: 'anyone',
+    examples: ['primum diagnostics save', 'primum diagnostics save --crash-dumps   (a crash dump can hold text that was on the screen)'],
+    invoke: built(parseDiagnosticsSave, diagnosticsSave),
+  },
+  {
+    words: ['diagnostics', 'summary'],
+    usage: 'primum diagnostics summary',
+    summary: 'Print the speed and failure numbers of the last 7 days.',
+    kind: 'read',
+    reach: 'anyone',
+    examples: ['primum diagnostics summary'],
+    invoke: built(parseNoArgs, diagnosticsSummary),
+  },
+  {
+    words: ['update', 'install'],
+    usage: 'primum update install [--when-idle | --stop-agents]',
+    summary: 'Download the newer Primum release, check its hash, and install it; Primum starts again. An update that changes the terminal host protocol stops all agents, so it needs --when-idle or --stop-agents.',
+    kind: 'command',
+    reach: 'user',
+    examples: ['primum update install', 'primum update install --when-idle', 'primum update install --stop-agents'],
+    invoke: built(parseUpdateInstall, updateInstall),
+  },
   {
     words: ['help'],
     usage: 'primum help [<command>]',
@@ -364,6 +427,15 @@ export function entryName(entry: Entry): string {
   return `primum ${entry.words.join(' ')}`;
 }
 
+export function commandList(): CommandInfo[] {
+  return commandTable.map((entry) => ({
+    words: [...entry.words],
+    args: entry.usage.slice(entryName(entry).length).trim(),
+    summary: entry.summary,
+    kind: entry.kind,
+  }));
+}
+
 export function helpText(): string {
   const width = Math.max(...commandTable.map((entry) => entryName(entry).length));
   const lines = (kind: Entry['kind']) =>
@@ -383,7 +455,6 @@ export function helpText(): string {
 
 export function entryHelp(entry: Entry): string {
   const lines = [`Usage: ${entry.usage}`, '', entry.summary];
-  if (!entry.invoke) lines.push('', 'Not built yet.');
   if (entry.examples) lines.push('', 'Examples:', ...entry.examples.map((example) => `  ${example}`));
   return lines.join('\n');
 }
