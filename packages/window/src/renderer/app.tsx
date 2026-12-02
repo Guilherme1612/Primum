@@ -180,7 +180,7 @@ export function App() {
             const started = /Started the Thread (\d+) /.exec(reply.stdout);
             if (reply.exitCode === 0) {
               setNewThreadIn(null);
-              if (started) setOpenThreadId(Number(started[1]));
+              if (started) openThreadPane(Number(started[1]));
             }
             return reply;
           }}

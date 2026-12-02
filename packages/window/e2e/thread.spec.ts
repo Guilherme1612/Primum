@@ -75,6 +75,25 @@ test('Branch in the New thread dialog starts the Thread on an existing branch', 
   expect(sandbox.git(join(sandbox.home, 'worktrees', 'app', 'notes'), ['log', '-1', '--format=%s']).trim()).toBe('notes work');
 });
 
+test('a Thread started while the Git page is open shows in place of the Git page', async ({ sandbox, launch }) => {
+  await sandbox.startServer();
+  await sandbox.primum(['project', 'add', sandbox.clone('app')]);
+
+  const primum = await launch();
+  const git = primum.page.getByRole('button', { name: 'Git', exact: true });
+  await git.click();
+  await expect(git).toHaveAttribute('aria-pressed', 'true');
+  await primum.sidebar.getByRole('button', { name: 'New thread in app' }).click();
+  const dialog = primum.page.getByRole('dialog', { name: 'New thread' });
+  await dialog.getByRole('textbox', { name: 'Title' }).fill('From the Git page');
+  await dialog.getByRole('combobox', { name: 'Agent' }).selectOption('fake');
+  await dialog.getByRole('button', { name: 'Start' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect(primum.main.getByRole('region', { name: 'Terminal view' })).toContainText('fake agent started session');
+  await expect(git).toHaveAttribute('aria-pressed', 'false');
+});
+
 test("the sidebar mark follows the Agent's hooks: working, finished, needs me, and none once stopped", async ({ sandbox, launch }) => {
   await sandbox.startServer();
   await sandbox.primum(['project', 'add', sandbox.clone('app')]);
