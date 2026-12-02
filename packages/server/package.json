@@ -1,0 +1,20 @@
+{
+  "name": "@primum/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/main.ts",
+  "exports": {
+    "./chat": "./src/chat.ts",
+    "./git-rules": "./src/git-rules.ts",
+    "./git-view": "./src/git-view.ts",
+    "./home": "./src/home.ts",
+    "./http-kit": "./src/http-kit.ts",
+    "./log": "./src/log.ts",
+    "./project-icon": "./src/project-icon.ts",
+    "./run-file": "./src/run-file.ts",
+    "./saved-output": "./src/saved-output.ts",
+    "./snapshot": "./src/snapshot.ts",
+    "./terminal-protocol": "./src/terminal-protocol.ts"
+  }
+}

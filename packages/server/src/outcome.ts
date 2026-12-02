@@ -1,0 +1,28 @@
+import type { AgentModule } from './agent-module.ts';
+import type { Confirm } from './git-rules.ts';
+import type { Log, Result } from './log.ts';
+import type { Store } from './store.ts';
+import type { TerminalHost } from './terminal-host.ts';
+import type { StatusBoard } from './thread-status.ts';
+
+// `undo`: the local step that `primum undo <undo>` takes back. `confirm`: the step asks
+// first, and runs when the same call comes again with `--yes`.
+export type Outcome =
+  | { result: 'ok'; text: string; undo?: number }
+  | { result: Exclude<Result, 'ok'>; message: string; confirm?: Confirm };
+
+export type Parsed<P> = { ok: true; params: P } | { ok: false; problem: string };
+
+export type Caller = { kind: 'user' } | { kind: 'thread'; threadId: number };
+
+export type Call = { cwd: string; caller: Caller };
+
+export type Deps = {
+  store: Store;
+  log: Log;
+  home: string;
+  host: TerminalHost;
+  modules: readonly AgentModule[];
+  statuses: StatusBoard;
+  primum: string;
+};

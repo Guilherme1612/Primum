@@ -1,0 +1,65 @@
+import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { restrictToUser } from './home.ts';
+
+export type RunFile = { version: 1; pid: number; port: number; token: string; startedAt: string };
+
+export type RunFileName = 'run.json' | 'terminal-host.json';
+
+const claims: DatabaseSync[] = [];
+
+// Makes this process the only one that may write the run file `name` in this home, for as
+// long as it runs: false when another process holds it. The claim is a lock on a file,
+// which the system lets go when the process ends, also on a crash.
+export function claimRunFile(home: string, name: RunFileName): boolean {
+  const lock = new DatabaseSync(join(home, name.replace(/\.json$/, '.lock')));
+  try {
+    lock.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;');
+  } catch (error) {
+    lock.close();
+    if (error instanceof Error && 'errcode' in error && error.errcode === sqliteBusy) return false;
+    throw error;
+  }
+  claims.push(lock);
+  return true;
+}
+
+const sqliteBusy = 5;
+
+export function readRunFile(home: string, name: RunFileName = 'run.json'): RunFile | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(join(home, name), 'utf8'));
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { version, pid, port, token, startedAt } = value as Record<string, unknown>;
+  if (version !== 1 || typeof pid !== 'number' || typeof port !== 'number') return undefined;
+  if (typeof token !== 'string' || typeof startedAt !== 'string') return undefined;
+  return { version, pid, port, token, startedAt };
+}
+
+export function writeRunFile(home: string, run: RunFile, name: RunFileName = 'run.json'): void {
+  const temp = join(home, `${name}.${process.pid}.tmp`);
+  writeFileSync(temp, JSON.stringify(run), { mode: 0o600 });
+  restrictToUser(temp);
+  renameSync(temp, join(home, name));
+}
+
+export function removeRunFileIfOurs(home: string, token: string, name: RunFileName = 'run.json'): void {
+  if (readRunFile(home, name)?.token === token) rmSync(join(home, name), { force: true });
+}
+
+export async function answersHealth(run: RunFile): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${run.port}/health`, {
+      headers: { authorization: `Bearer ${run.token}` },
+      signal: AbortSignal.timeout(1000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
