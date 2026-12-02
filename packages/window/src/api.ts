@@ -1,6 +1,7 @@
 import type { ChatPage, SlashList } from '@primum/server/chat';
 import type { Confirm } from '@primum/server/git-rules';
 import type { GitView } from '@primum/server/git-view';
+import type { PullRequestView } from '@primum/server/pull-request-view';
 import type { Snapshot } from '@primum/server/snapshot';
 
 // The reply of `POST /cli`: what `primum` would print, and its exit code. `undo`: the
@@ -35,6 +36,9 @@ export type PrimumApi = {
   slashCommands(threadId: number): Promise<SlashList | { problem: string }>;
   // The Git page of a Project; `fetch` first fetches from its remote (a read).
   gitView(projectId: number, fetch: boolean): Promise<GitView | { problem: string }>;
+  pullRequest(threadId: number): Promise<PullRequestView | { problem: string }>;
+  // Opens the pull request of a Thread in the default browser; gives the problem, or null once it opened.
+  openPullRequest(threadId: number): Promise<string | null>;
   // Runs `primum stop --all`, then quits; gives the reply when the stop failed.
   stopAllAndQuit(): Promise<CliReply>;
   // Calls back with a Thread to open: the user clicked its desktop notification.
@@ -54,6 +58,8 @@ export const channels = {
   chat: 'primum:chat',
   slashCommands: 'primum:slash-commands',
   gitView: 'primum:git-view',
+  pullRequest: 'primum:pull-request',
+  openPullRequest: 'primum:open-pull-request',
   stopAllAndQuit: 'primum:stop-all-and-quit',
   openThread: 'primum:open-thread',
 } as const;

@@ -1,10 +1,11 @@
-import { useEffect, useReducer, useState, type FormEvent } from 'react';
+import { useEffect, useReducer, useState, type FormEvent, type ReactNode } from 'react';
 import { gitRules, type Confirm, type StepKind } from '@primum/server/git-rules';
 import type { GitView, Lane, LaneCommit } from '@primum/server/git-view';
 import type { SnapshotProject, SnapshotThread } from '@primum/server/snapshot';
 import type { CliReply } from '../api.ts';
 import { Icon, ProjectMark } from './icons.tsx';
 import { closeOnEscape } from './keys.ts';
+import { PullRequestRow } from './pull-request.tsx';
 import { confirmed, StepDialog } from './step-dialog.tsx';
 
 type Run = (argv: string[]) => Promise<CliReply>;
@@ -39,18 +40,18 @@ export function GitPage(props: { projects: SnapshotProject[]; threads: SnapshotT
 }
 
 type Asking = { argv: string[]; confirm: Confirm };
-type Loaded = { view: GitView | null; loadProblem: string | null };
+type Loaded = { view: GitView | null; loadProblem: string | null; loadCount: number };
 type Naming = { kind: 'create' } | { kind: 'rename'; branch: string };
 type Picked = { lane: Lane; commit: LaneCommit; left: number; top: number };
 
 // A failed load keeps the last view on the page, under the problem.
 function loaded(old: Loaded, got: GitView | { problem: string }): Loaded {
-  return 'problem' in got ? { ...old, loadProblem: got.problem } : { view: got, loadProblem: null };
+  return 'problem' in got ? { ...old, loadProblem: got.problem } : { view: got, loadProblem: null, loadCount: old.loadCount + 1 };
 }
 
 function ProjectGit(props: { project: SnapshotProject; threads: SnapshotThread[]; run: Run }) {
   const { project } = props;
-  const [{ view, loadProblem }, show] = useReducer(loaded, { view: null, loadProblem: null });
+  const [{ view, loadProblem, loadCount }, show] = useReducer(loaded, { view: null, loadProblem: null, loadCount: 0 });
   const [fetching, setFetching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sheet, setSheet] = useState<Lane | null>(null);
@@ -88,8 +89,7 @@ function ProjectGit(props: { project: SnapshotProject; threads: SnapshotThread[]
 
   async function step(argv: string[]): Promise<CliReply> {
     setBusy(true);
-    const reply = await props.run(argv);
-    setBusy(false);
+    const reply = await props.run(argv).finally(() => setBusy(false));
     if (reply.confirm) setAsking({ argv, confirm: reply.confirm });
     else {
       setAsking(null);
@@ -147,7 +147,18 @@ function ProjectGit(props: { project: SnapshotProject; threads: SnapshotThread[]
               setPicked({ lane, commit, left: Math.min(box.left, window.innerWidth - 260), top: box.bottom + 4 });
             }}
             projectName={project.name}
-          />
+          >
+            {view?.host && lane.threadId !== null && (
+              <PullRequestRow
+                threadId={lane.threadId}
+                title={props.threads.find((thread) => thread.id === lane.threadId)?.title ?? lane.branch}
+                remote={view.remote}
+                loadCount={loadCount}
+                busy={busy}
+                step={step}
+              />
+            )}
+          </LaneRow>
         ))}
       </div>
       {picked && (
@@ -219,6 +230,7 @@ function LaneRow(props: {
   onCommit(): void;
   onRename(): void;
   onPick(commit: LaneCommit, button: HTMLElement): void;
+  children?: ReactNode;
 }) {
   const { lane } = props;
   const thread = lane.threadId === null ? null : String(lane.threadId);
@@ -297,6 +309,7 @@ function LaneRow(props: {
           </button>
         )}
       </div>
+      {props.children}
     </section>
   );
 }
@@ -341,8 +354,7 @@ function CommitSheet(props: {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    await props.onCommit(['commit', String(lane.threadId), '--message', message.trim(), ...(push ? ['--push'] : [])]);
-    setBusy(false);
+    await props.onCommit(['commit', String(lane.threadId), '--message', message.trim(), ...(push ? ['--push'] : [])]).finally(() => setBusy(false));
   }
 
   return (
@@ -410,8 +422,7 @@ function RulesDialog(props: { project: SnapshotProject; run: Run; onClose(): voi
 
   async function toggle(on: boolean) {
     setBusy(true);
-    await props.run(['project', 'set', project.name, '--ask-outward', on ? 'on' : 'off']);
-    setBusy(false);
+    await props.run(['project', 'set', project.name, '--ask-outward', on ? 'on' : 'off']).finally(() => setBusy(false));
   }
 
   return (
@@ -467,12 +478,13 @@ function BranchDialog(props: {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
-    await props.onSubmit(
-      naming.kind === 'create'
-        ? ['branch', 'create', props.projectName, name.trim(), ...(from.trim() === '' ? [] : ['--from', from.trim()])]
-        : ['branch', 'rename', props.projectName, naming.branch, name.trim()],
-    );
-    setBusy(false);
+    await props
+      .onSubmit(
+        naming.kind === 'create'
+          ? ['branch', 'create', props.projectName, name.trim(), ...(from.trim() === '' ? [] : ['--from', from.trim()])]
+          : ['branch', 'rename', props.projectName, naming.branch, name.trim()],
+      )
+      .finally(() => setBusy(false));
   }
 
   return (

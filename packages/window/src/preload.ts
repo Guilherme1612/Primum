@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import type { ChatPage, SlashList } from '@primum/server/chat';
 import type { GitView } from '@primum/server/git-view';
+import type { PullRequestView } from '@primum/server/pull-request-view';
 import type { Snapshot } from '@primum/server/snapshot';
 import { channels, type CliReply, type PrimumApi, type TerminalEvent } from './api.ts';
 
@@ -36,6 +37,8 @@ const api: PrimumApi = {
   chat: (threadId, since) => ipcRenderer.invoke(channels.chat, threadId, since) as Promise<ChatPage | null>,
   slashCommands: (threadId) => ipcRenderer.invoke(channels.slashCommands, threadId) as Promise<SlashList | { problem: string }>,
   gitView: (projectId, fetch) => ipcRenderer.invoke(channels.gitView, projectId, fetch) as Promise<GitView | { problem: string }>,
+  pullRequest: (threadId) => ipcRenderer.invoke(channels.pullRequest, threadId) as Promise<PullRequestView | { problem: string }>,
+  openPullRequest: (threadId) => ipcRenderer.invoke(channels.openPullRequest, threadId) as Promise<string | null>,
   stopAllAndQuit: () => ipcRenderer.invoke(channels.stopAllAndQuit) as Promise<CliReply>,
   onOpenThread(callback) {
     const listener = (_event: IpcRendererEvent, threadId: number) => callback(threadId);

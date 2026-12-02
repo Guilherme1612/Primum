@@ -1,14 +1,17 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseChatPage, parseSlashList } from '@primum/server/chat';
 import { parseGitView } from '@primum/server/git-view';
+import { parsePullRequestView } from '@primum/server/pull-request-view';
 import type { Snapshot } from '@primum/server/snapshot';
 import { channels } from './api.ts';
 import { followServer } from './server-link.ts';
 
 const serverMain = join(import.meta.dirname, '..', '..', 'server', 'src', 'main.ts');
 const page = join(import.meta.dirname, 'index.html');
+
+const refused = { problem: 'The page sent a request the window does not take.' };
 
 let window: BrowserWindow | undefined;
 let latest: Snapshot | null = null;
@@ -52,6 +55,15 @@ app.whenReady().then(() => {
     notifyNewWaits(snapshot);
   });
 
+  async function read<T>(path: string, parse: (body: unknown) => T | undefined): Promise<T | { problem: string }> {
+    const answer = await server.get(path);
+    if (!answer) return { problem: 'Primum is not running.' };
+    const parsed = answer.status === 200 ? parse(answer.body) : undefined;
+    if (parsed) return parsed;
+    const error = typeof answer.body === 'object' && answer.body !== null ? (answer.body as Record<string, unknown>)['error'] : undefined;
+    return { problem: typeof error === 'string' ? error : `The Primum server answered ${answer.status}.` };
+  }
+
   ipcMain.handle(channels.latestSnapshot, (event) => (fromPage(event) ? latest : null));
   ipcMain.handle(channels.run, (event, argv: unknown) => {
     if (!fromPage(event) || !isArgv(argv)) throw new Error('The page sent a request the window does not take.');
@@ -67,23 +79,31 @@ app.whenReady().then(() => {
     const answer = await server.get(`/threads/${threadId}/chat?since=${since as number}`);
     return answer?.status === 200 ? (parseChatPage(answer.body) ?? null) : null;
   });
-  ipcMain.handle(channels.slashCommands, async (event, threadId: unknown) => {
-    if (!fromPage(event) || !isCount(threadId)) return { problem: 'The page sent a request the window does not take.' };
-    const answer = await server.get(`/threads/${threadId}/commands`);
-    if (!answer) return { problem: 'Primum is not running.' };
-    const list = answer.status === 200 ? parseSlashList(answer.body) : undefined;
-    if (list) return list;
-    const error = typeof answer.body === 'object' && answer.body !== null ? (answer.body as Record<string, unknown>)['error'] : undefined;
-    return { problem: typeof error === 'string' ? error : `The Primum server answered ${answer.status}.` };
+  ipcMain.handle(channels.slashCommands, (event, threadId: unknown) => {
+    if (!fromPage(event) || !isCount(threadId)) return refused;
+    return read(`/threads/${threadId}/commands`, parseSlashList);
   });
-  ipcMain.handle(channels.gitView, async (event, projectId: unknown, fetch: unknown) => {
-    if (!fromPage(event) || !isCount(projectId) || typeof fetch !== 'boolean') return { problem: 'The page sent a request the window does not take.' };
-    const answer = await server.get(`/projects/${projectId}/git${fetch ? '?fetch=1' : ''}`);
-    if (!answer) return { problem: 'Primum is not running.' };
-    const view = answer.status === 200 ? parseGitView(answer.body) : undefined;
-    if (view) return view;
-    const error = typeof answer.body === 'object' && answer.body !== null ? (answer.body as Record<string, unknown>)['error'] : undefined;
-    return { problem: typeof error === 'string' ? error : `The Primum server answered ${answer.status}.` };
+  ipcMain.handle(channels.gitView, (event, projectId: unknown, fetch: unknown) => {
+    if (!fromPage(event) || !isCount(projectId) || typeof fetch !== 'boolean') return refused;
+    return read(`/projects/${projectId}/git${fetch ? '?fetch=1' : ''}`, parseGitView);
+  });
+  ipcMain.handle(channels.pullRequest, (event, threadId: unknown) => {
+    if (!fromPage(event) || !isCount(threadId)) return refused;
+    return read(`/threads/${threadId}/pr`, parsePullRequestView);
+  });
+  ipcMain.handle(channels.openPullRequest, async (event, threadId: unknown) => {
+    if (!fromPage(event) || !isCount(threadId)) return refused.problem;
+    const view = await read(`/threads/${threadId}/pr`, parsePullRequestView);
+    if ('problem' in view) return view.problem;
+    if (!view.pullRequest) return `${view.branch} has no pull request on ${view.host}.`;
+    const link = URL.parse(view.pullRequest.url);
+    if (link?.protocol !== 'https:') return `Primum opens only an https link, and the pull request link is ${view.pullRequest.url}.`;
+    try {
+      await shell.openExternal(link.href);
+      return null;
+    } catch {
+      return `The browser did not open ${link.href}.`;
+    }
   });
   ipcMain.handle(channels.stopAllAndQuit, async (event) => {
     if (!fromPage(event)) throw new Error('The page sent a request the window does not take.');

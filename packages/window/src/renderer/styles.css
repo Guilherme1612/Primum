@@ -79,7 +79,7 @@ hr { border: 0; margin: 0; }
 
 .modal-back { position: fixed; inset: 0; z-index: 50; background: #000000a8; display: grid; place-items: center; padding: 24px; animation: fade .12s; }
 @keyframes fade { from { opacity: 0; } }
-.modal { width: 420px; max-width: 100%; display: flex; flex-direction: column; background: #131316; border: 1px solid var(--line2); border-radius: 13px; box-shadow: 0 24px 70px #000c; }
+.modal { width: 420px; max-width: 100%; display: flex; flex-direction: column; background: #131316; border: 1px solid var(--line2); border-radius: 13px; box-shadow: 0 24px 70px #000c; overflow-wrap: anywhere; }
 .modal-head { display: flex; align-items: center; padding: 13px 12px 11px 16px; }
 .modal-head h2 { flex: 1; font-size: 14px; font-weight: 600; }
 .modal-body { padding: 2px 16px 14px; display: flex; flex-direction: column; gap: 12px; }
@@ -233,3 +233,12 @@ hr { border: 0; margin: 0; }
 .toast.undo { position: fixed; z-index: 70; bottom: 64px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); display: flex; align-items: center; gap: 9px; padding: 7px 8px 7px 12px; border-radius: 9px; background: #f2f2f3; color: #0b0b0c; box-shadow: 0 8px 24px #0009; animation: pop .15s; }
 .toast.undo .btn { background: #0b0b0c; color: #f2f2f3; border-color: #0b0b0c; }
 .toast.undo .iconbtn { color: #55555c; }
+.lane-pr { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; margin: -4px 0 2px 19px; font-size: 11.5px; white-space: nowrap; }
+.lane-pr > span { overflow: hidden; text-overflow: ellipsis; }
+.lane-pr .pr-what { min-width: 120px; }
+.lane-pr .said { flex-basis: 100%; color: var(--muted); white-space: pre-line; }
+.pr-state { color: var(--green); } .pr-state.draft { color: var(--muted); } .pr-state.merged { color: var(--violet); } .pr-state.closed { color: var(--red); }
+.pr-where { color: var(--muted); font-size: 12px; }
+.pr-check { display: inline-block; width: 58px; } .pr-check.passed { color: var(--green); } .pr-check.failed { color: var(--red); } .pr-check.pending { color: var(--amber); } .pr-check.skipped { color: var(--faint); }
+.pr-methods { display: flex; flex-direction: column; gap: 6px; }
+.pr-methods > span { font-size: 11.5px; color: var(--muted); }
