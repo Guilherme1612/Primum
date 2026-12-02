@@ -58,7 +58,7 @@ describe('primum thread answer', () => {
     await ask('ask');
     expect((await answer('deny', '--card', '1')).exitCode).toBe(0);
     await sandbox.waitForOutput(1, 'fake agent hook PermissionRequest exit 0 decision deny');
-    expect(sandbox.terminalOutput(1)).toContain('fake agent was told no\r\n');
+    await sandbox.waitForOutput(1, 'fake agent was told no\r\n');
     const again = await answer('allow', '--card', '1');
     expect(again.exitCode).toBe(1);
     expect(again.stderr).toContain('The card 1 of the Thread 1 is gone: it was answered, or the Agent went on.');

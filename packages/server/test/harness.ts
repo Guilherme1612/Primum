@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { Snapshot } from '../src/snapshot.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 export const cliManifest = join(repoRoot, 'cli', 'Cargo.toml');
@@ -25,6 +26,8 @@ export type Sandbox = {
   terminalOutput(threadId: number): string;
   waitForOutput(threadId: number, text: string | RegExp): Promise<string>;
   type(threadId: number, text: string): Promise<void>;
+  // The first event of `GET /events`, as the window gets it.
+  snapshot(): Promise<Snapshot>;
   // The STATUS column of `primum thread list`: working, finished, needs-me or -.
   status(threadId: number): Promise<string>;
   waitForStatus(threadId: number, status: string): Promise<void>;
@@ -46,6 +49,10 @@ export function makeSandbox(): Sandbox {
     GIT_COMMITTER_NAME: 'Primum Test',
     GIT_COMMITTER_EMAIL: 'test@primum.invalid',
     PRIMUM_TEST_MODULES: '1',
+    PRIMUM_TEST_DOWNLOADS: join(repos, 'Downloads'),
+    // Keeps every server off this machine's own Agent config and Agent server.
+    OPENCODE_CONFIG_DIR: join(repos, 'agent-config'),
+    XDG_STATE_HOME: join(repos, 'agent-state'),
     npm_config_audit: 'false',
     npm_config_fund: 'false',
     npm_config_update_notifier: 'false',
@@ -116,6 +123,25 @@ export function makeSandbox(): Sandbox {
         body: JSON.stringify({ data: text }),
       });
       if (response.status !== 200) throw new Error(`Typing into the Thread ${threadId} got ${response.status}.`);
+    },
+    async snapshot() {
+      const { port, token } = JSON.parse(readFileSync(join(home, 'run.json'), 'utf8')) as { port: number; token: string };
+      const abort = new AbortController();
+      const response = await fetch(`http://127.0.0.1:${port}/events`, { headers: { authorization: `Bearer ${token}` }, signal: abort.signal });
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = '';
+      try {
+        for (;;) {
+          const end = buffer.indexOf('\n\n');
+          const data = end < 0 ? undefined : /^data: (.*)$/m.exec(buffer.slice(0, end))?.[1];
+          if (data !== undefined) return JSON.parse(data) as Snapshot;
+          const { value, done } = await reader.read();
+          if (done) throw new Error('The event stream ended.');
+          buffer += value;
+        }
+      } finally {
+        abort.abort();
+      }
     },
     async status(threadId) {
       const listed = await this.primum(['thread', 'list']);

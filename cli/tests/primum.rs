@@ -295,3 +295,81 @@ fn a_hook_sends_its_input_with_the_thread_token_and_prints_the_reply() {
     );
     fs::remove_dir_all(&home).unwrap();
 }
+
+fn sent_cwd(home: &Path, folder: &Path, pwd: Option<&Path>) -> String {
+    let (port, server) = fake_server(json!({ "stdout": "", "stderr": "", "exitCode": 0 }));
+    write_run_file(home, port, "abc123");
+    let mut command = primum(home, &["project", "list"]);
+    command.current_dir(folder).env_remove("PWD");
+    if let Some(pwd) = pwd {
+        command.env("PWD", pwd);
+    }
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let request = server.join().unwrap();
+    let body: Value = serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    body["cwd"].as_str().unwrap().to_owned()
+}
+
+fn link_folder(link: &Path, target: &Path) {
+    #[cfg(windows)]
+    {
+        let made = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stdout)
+        );
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+}
+
+fn same_folder(a: &str, b: &Path) -> bool {
+    fs::canonicalize(a).unwrap() == fs::canonicalize(b).unwrap()
+}
+
+#[test]
+fn a_linked_folder_is_sent_as_the_shell_shows_it_not_where_it_leads() {
+    let home = temp_home("link");
+    let worktree = home.join("wt");
+    let outside = home.join("outside");
+    fs::create_dir_all(&worktree).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    let link = worktree.join("link out");
+    link_folder(&link, &outside);
+
+    assert_eq!(sent_cwd(&home, &link, Some(&link)), link.to_string_lossy());
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn a_pwd_that_is_relative_or_names_another_folder_is_not_sent() {
+    let home = temp_home("pwd");
+    let worktree = home.join("wt");
+    let outside = home.join("outside");
+    fs::create_dir_all(&worktree).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+
+    for pwd in [outside.as_path(), Path::new("wt")] {
+        let sent = sent_cwd(&home, &worktree, Some(pwd));
+        assert!(same_folder(&sent, &worktree), "{sent}");
+    }
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn with_no_pwd_the_current_folder_is_sent_whole_with_a_space_and_a_cedilla() {
+    let home = temp_home("space");
+
+    let sent = sent_cwd(&home, &home, None);
+
+    assert!(same_folder(&sent, &home), "{sent}");
+    assert!(sent.contains("primum ç home space"), "{sent}");
+    fs::remove_dir_all(&home).unwrap();
+}

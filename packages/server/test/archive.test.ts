@@ -294,7 +294,7 @@ describe('a restart', () => {
     expect(await sandbox.status(2)).toBe('finished');
     expect(await sandbox.status(3)).toBe(stoppedStatus);
     expect(await threadState(1)).toBe('exited');
-    const { waits } = (await snapshot()) as { waits: { threadId: number; card: unknown }[] };
+    const { waits } = await sandbox.snapshot();
     expect(waits.map((wait) => ({ threadId: wait.threadId, card: wait.card }))).toEqual([
       { threadId: 1, card: { kind: 'error', reason: 'The Agent was interrupted by a restart.', text: '', exited: true, restart: true } },
     ]);
@@ -306,30 +306,6 @@ describe('a restart', () => {
     expect(after.startsWith(savedBefore)).toBe(true);
     expect(after.indexOf('fake agent started session')).toBeLessThan(after.indexOf('fake agent resumed session'));
     expect(await sandbox.status(1)).toBe('-');
-    expect(((await snapshot()) as { waits: unknown[] }).waits).toEqual([]);
+    expect((await sandbox.snapshot()).waits).toEqual([]);
   });
 });
-
-function runFile(name: string): { port: number; token: string; pid: number } {
-  return JSON.parse(readFileSync(join(sandbox.home, name), 'utf8')) as { port: number; token: string; pid: number };
-}
-
-async function snapshot(): Promise<unknown> {
-  const { port, token } = runFile('run.json');
-  const abort = new AbortController();
-  const response = await fetch(`http://127.0.0.1:${port}/events`, { headers: { authorization: `Bearer ${token}` }, signal: abort.signal });
-  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '';
-  try {
-    for (;;) {
-      const end = buffer.indexOf('\n\n');
-      const data = end < 0 ? undefined : /^data: (.*)$/m.exec(buffer.slice(0, end))?.[1];
-      if (data !== undefined) return JSON.parse(data);
-      const { value, done } = await reader.read();
-      if (done) throw new Error('The event stream ended.');
-      buffer += value;
-    }
-  } finally {
-    abort.abort();
-  }
-}

@@ -387,22 +387,13 @@ describe('primum help', () => {
       'stop --all', 'shell open', 'branch create', 'branch rename', 'branch delete',
       'commit', 'push', 'rebase', 'merge-base', 'revert', 'discard', 'undo',
       'pr create', 'pr status', 'pr merge', 'settings set',
-      'project list', 'thread list', 'diagnostics save', 'diagnostics summary', 'help',
+      'project list', 'thread list', 'diagnostics save', 'diagnostics summary', 'update install', 'help',
     ];
     const listed = help.stdout
       .split('\n')
       .map((line) => /^ {2}primum (\S+(?: \S+)?) {2}/.exec(line)?.[1])
       .filter((name) => name !== undefined);
     expect(listed.sort()).toEqual([...v1].sort());
-  });
-
-  test('a command that is not built yet says so with exit code 1', async () => {
-    await sandbox.startServer();
-    expect(await sandbox.primum(['thread', 'rename'])).toEqual({
-      stdout: '',
-      stderr: '`primum thread rename` is not built yet.\n',
-      exitCode: 1,
-    });
   });
 
   test('an unknown command is a usage error that lists the near commands', async () => {
@@ -434,7 +425,7 @@ describe('the log', () => {
       { command: 'project add', by: 'user-cli', result: 'ok' },
       { command: 'project add', by: 'user-cli', result: 'refused' },
       { command: 'project add', by: 'user-cli', result: 'usage' },
-      { command: 'thread rename', by: 'user-cli', result: 'refused' },
+      { command: 'thread rename', by: 'user-cli', result: 'usage' },
     ]);
     for (const line of commands) expect(line['ms']).toEqual(expect.any(Number));
     expect(lines).toContainEqual(expect.objectContaining({ event: 'git', sub: 'ls-remote', exit: 0 }));

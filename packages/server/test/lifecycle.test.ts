@@ -50,26 +50,6 @@ async function killAndWait(pid: number): Promise<void> {
   throw new Error(`The process ${pid} did not end.`);
 }
 
-async function snapshot(): Promise<{ threads: { id: number; status: string | null }[]; waits: { threadId: number; card: Record<string, unknown> }[] }> {
-  const { port, token } = runFile('run.json');
-  const abort = new AbortController();
-  const response = await fetch(`http://127.0.0.1:${port}/events`, { headers: { authorization: `Bearer ${token}` }, signal: abort.signal });
-  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '';
-  try {
-    for (;;) {
-      const end = buffer.indexOf('\n\n');
-      const data = end < 0 ? undefined : /^data: (.*)$/m.exec(buffer.slice(0, end))?.[1];
-      if (data !== undefined) return JSON.parse(data);
-      const { value, done } = await reader.read();
-      if (done) throw new Error('The event stream ended.');
-      buffer += value;
-    }
-  } finally {
-    abort.abort();
-  }
-}
-
 // Starts two copies of a program on the sandbox home at the same moment, and gives back
 // the one that still runs once the other exits, with what the other printed.
 async function startTwice(main: string, ready: string): Promise<{ running: ChildProcess[]; refused: string[] }> {
@@ -145,7 +125,7 @@ describe('a terminal host that dies', () => {
     await killAndWait(runFile('terminal-host.json').pid);
 
     await sandbox.waitForStatus(1, 'needs-me');
-    const { waits } = await snapshot();
+    const { waits } = await sandbox.snapshot();
     expect(waits.map(({ threadId, card }) => ({ threadId, card }))).toEqual([
       { threadId: 1, card: { kind: 'error', reason: restartReason, text: '', exited: true, restart: true } },
     ]);

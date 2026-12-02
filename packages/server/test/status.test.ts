@@ -1,6 +1,9 @@
+import { getEventListeners } from 'node:events';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { openStore } from '../src/store.ts';
+import { openStatusBoard } from '../src/thread-status.ts';
 import { makeSandbox, type Sandbox } from './harness.ts';
 
 let sandbox: Sandbox;
@@ -153,5 +156,32 @@ describe("an Agent's reach", () => {
       db.close();
     }
     expect(JSON.stringify(sandbox.logLines())).not.toMatch(/[0-9a-f]{64}/);
+  });
+});
+
+describe('the status board', () => {
+  test('a hold that ends lets go of the closed signal it shares with other holds', () => {
+    const store = openStore(sandbox.home);
+    try {
+      const project = store.addProject({ name: 'app', path: sandbox.repos, remote: 'origin', defaultBranch: 'main', setupCommand: null, askOutward: false });
+      const thread = store.addThread({
+        projectId: project.id, agent: 'fake', title: 'Holds', branch: 'holds', baseBranch: 'main', worktree: sandbox.repos, agentSession: 'session', tokenHash: 'hash',
+      });
+      const board = openStatusBoard(store, { write() {} }, { holdMs: 60_000, onChange() {} });
+      const connection = new AbortController();
+      const ask = (id: string) =>
+        board.hook(thread.id, { ask: { card: { kind: 'approval', tool: 'bash', detail: '' }, id, reply: () => '', untimed: true } }, connection.signal);
+      for (let round = 1; round <= 12; round += 1) {
+        ask(`ask-${round}`);
+        const [wait] = board.waits();
+        expect(board.answer(thread.id, wait!.id, { kind: 'allow' })).toBe('answered');
+      }
+      ask('ask-13');
+      expect(getEventListeners(connection.signal, 'abort')).toHaveLength(1);
+      connection.abort();
+      expect(board.waits()).toEqual([expect.objectContaining({ held: false })]);
+    } finally {
+      store.close();
+    }
   });
 });
