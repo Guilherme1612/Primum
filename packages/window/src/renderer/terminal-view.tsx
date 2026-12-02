@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
+import type { TerminalKind } from '@primum/server/terminal-protocol';
 import { Icon } from './icons.tsx';
 
-export function TerminalView(props: { threadId: number; onResume: (() => void) | null }) {
-  const { threadId } = props;
-  const readOnly = props.onResume === null;
+// The Terminal view of a Thread's Agent, or its Thread shell (`kind: 'shell'`). An Agent
+// terminal with no `onResume` is read-only: the saved output of an archived Thread.
+export function TerminalView(props: { threadId: number; kind?: TerminalKind; onResume: (() => void) | null }) {
+  const { threadId, kind = 'agent' } = props;
+  const readOnly = kind === 'agent' && props.onResume === null;
   const box = useRef<HTMLDivElement>(null);
   const [exit, setExit] = useState<{ exitCode: number | null } | null>(null);
 
@@ -31,10 +34,10 @@ export function TerminalView(props: { threadId: number; onResume: (() => void) |
     let replaying = false;
     let firstOutput = false;
     const sendSize = () => {
-      if (!readOnly) window.primum.terminalResize(threadId, terminal.cols, terminal.rows);
+      if (!readOnly) window.primum.terminalResize(threadId, kind, terminal.cols, terminal.rows);
     };
 
-    const close = window.primum.openTerminal(threadId, (event) => {
+    const close = window.primum.openTerminal(threadId, kind, (event) => {
       if (event.kind === 'reset') {
         terminal.reset();
         replaying = true;
@@ -58,7 +61,7 @@ export function TerminalView(props: { threadId: number; onResume: (() => void) |
       }
     });
     const typed = terminal.onData((data) => {
-      if (!replaying && !readOnly) window.primum.terminalInput(threadId, data);
+      if (!replaying && !readOnly) window.primum.terminalInput(threadId, kind, data);
     });
     const resized = terminal.onResize(sendSize);
     const observer = new ResizeObserver(() => fit.fit());
@@ -71,11 +74,11 @@ export function TerminalView(props: { threadId: number; onResume: (() => void) |
       close();
       terminal.dispose();
     };
-  }, [threadId, readOnly]);
+  }, [threadId, kind, readOnly]);
 
   return (
     <div className="term-wrap">
-      <div className="term" ref={box} role="region" aria-label="Terminal view" />
+      <div className="term" ref={box} role="region" aria-label={kind === 'shell' ? 'Thread shell' : 'Terminal view'} />
       {exit && props.onResume && (
         <div className="term-exit" role="status">
           <span className="grow">

@@ -1,41 +1,61 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { Confirm } from '@primum/server/git-rules';
 import { projectIcons } from '@primum/server/project-icon';
-import type { Snapshot, SnapshotAgent, SnapshotProject, SnapshotThread } from '@primum/server/snapshot';
+import type { Snapshot, SnapshotAgent, SnapshotProject } from '@primum/server/snapshot';
 import type { CliReply } from '../api.ts';
-import { ArchiveDialog, ArchivedPane } from './archive.tsx';
+import { ArchivedPane } from './archive.tsx';
+import { DiagnosticsDialog } from './diagnostics-dialog.tsx';
+import { FilesPage } from './files-page.tsx';
 import { GitPage } from './git-page.tsx';
 import { Icon, ProjectGlyph, ProjectMark, projectColor } from './icons.tsx';
 import { closeOnEscape } from './keys.ts';
-import { ChatView, PromptBox, useChatTurns } from './chat-view.tsx';
-import { isMac, longestWaiting, NeedsMeCards, NeedsMeCount, type Wait } from './needs-me.tsx';
+import { Modal } from './modal.tsx';
+import { isMac, longestWaiting, NeedsMeCount } from './needs-me.tsx';
+import { CommandPalette, paletteShortcut, usePaletteKey, type PaletteAction } from './palette.tsx';
+import { RenameDialog } from './rename-dialog.tsx';
+import { Sidebar } from './sidebar.tsx';
 import { confirmed, StepDialog } from './step-dialog.tsx';
-import { TerminalView } from './terminal-view.tsx';
+import { ThreadMenu, type ThreadMenuAt } from './thread-menu.tsx';
+import { ThreadPane } from './thread-pane.tsx';
+import { UpdateCard } from './update-card.tsx';
 
 type Menu = { project: SnapshotProject; left: number; top: number };
 type Asking = { argv: string[]; confirm: Confirm };
+type Renaming = { kind: 'project'; name: string } | { kind: 'thread'; id: number; title: string };
 
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
-  const [renaming, setRenaming] = useState<SnapshotProject | null>(null);
+  const [threadMenu, setThreadMenu] = useState<ThreadMenuAt | null>(null);
+  const [renaming, setRenaming] = useState<Renaming | null>(null);
   const [adding, setAdding] = useState(false);
   const [openThreadId, setOpenThreadId] = useState<number | null>(null);
   const [newThreadIn, setNewThreadIn] = useState<SnapshotProject | null>(null);
-  const [gitOpen, setGitOpen] = useState(false);
+  const [page, setPage] = useState<'git' | 'files' | null>(null);
+  // The Files page stays mounted once it opened, so unsaved text survives a page switch.
+  const [filesKept, setFilesKept] = useState(false);
   const [removing, setRemoving] = useState<Asking | null>(null);
   const [busy, setBusy] = useState(false);
+  const [palette, setPalette] = useState(false);
+  const [diagnostics, setDiagnostics] = useState(false);
 
   useEffect(() => window.primum.onSnapshot(setSnapshot), []);
+  // The sidebar shows from the first snapshot on; the window logs its start-up time once.
+  const hasSnapshot = snapshot !== null;
+  useEffect(() => {
+    if (hasSnapshot) window.primum.shown();
+  }, [hasSnapshot]);
   useEffect(
     () =>
       window.primum.onOpenThread((id) => {
-        setGitOpen(false);
+        setPage(null);
         setOpenThreadId(id);
       }),
     [],
   );
+  usePaletteKey(useCallback(() => setPalette(true), []));
 
   // The capture phase comes before the terminal, which would type the key into the Agent.
   const first = longestWaiting(snapshot);
@@ -45,7 +65,7 @@ export function App() {
       if (first === undefined) return;
       event.preventDefault();
       event.stopPropagation();
-      setGitOpen(false);
+      setPage(null);
       setOpenThreadId(first);
     };
     window.addEventListener('keydown', listener, true);
@@ -60,8 +80,13 @@ export function App() {
   }
 
   function openThreadPane(id: number) {
-    setGitOpen(false);
+    setPage(null);
     setOpenThreadId(id);
+  }
+
+  function openPage(next: 'git' | 'files' | null) {
+    if (next === 'files') setFilesKept(true);
+    setPage(next);
   }
 
   async function addProject() {
@@ -82,6 +107,10 @@ export function App() {
     setRemoving(reply.confirm ? { argv, confirm: reply.confirm } : null);
   }
 
+  async function openLogsFolder() {
+    setProblem(await window.primum.openLogsFolder());
+  }
+
   async function stopAllAndQuit() {
     const reply = await window.primum.stopAllAndQuit();
     if (reply.exitCode !== 0) setProblem(reply.stderr.trim() || 'Primum could not stop the Agents.');
@@ -90,6 +119,17 @@ export function App() {
   const projects = snapshot?.projects ?? [];
   const threads = snapshot?.threads ?? [];
   const openThread = threads.find((thread) => thread.id === openThreadId);
+  const openProject = projects.find((project) => project.id === openThread?.projectId);
+  const newThreadProject = openProject ?? projects[0];
+  const actions: PaletteAction[] = [
+    { label: 'Git page', hint: 'Branches, commits and pull requests of a Project', act: () => openPage('git') },
+    { label: 'Files page', hint: 'Browse and edit the files of a Thread worktree', act: () => openPage('files') },
+    { label: 'Add project…', hint: 'Pick a folder that is a clone', act: () => void addProject() },
+    ...(newThreadProject ? [{ label: 'New thread…', hint: `Start a Thread in ${newThreadProject.name}`, act: () => setNewThreadIn(newThreadProject) }] : []),
+    { label: 'Save diagnostics…', hint: 'A zip of the logs and versions in Downloads; Primum sends nothing', act: () => setDiagnostics(true) },
+    { label: 'Open logs folder', hint: 'The log files in the file manager', act: () => void openLogsFolder() },
+    { label: 'Stop all agents and quit', hint: 'Stop every Agent, then close Primum', act: () => void stopAllAndQuit() },
+  ];
 
   return (
     <div id="app">
@@ -105,10 +145,16 @@ export function App() {
         }}
       />
       <header id="top" aria-label="Top bar">
-        <button className={gitOpen ? 'topbtn on' : 'topbtn'} aria-pressed={gitOpen} title="The Git page" onClick={() => setGitOpen((open) => !open)}>
+        <button className={page === 'git' ? 'topbtn on' : 'topbtn'} aria-pressed={page === 'git'} title="The Git page" onClick={() => openPage(page === 'git' ? null : 'git')}>
           <Icon name="branch" size={13} /> Git
         </button>
+        <button className={page === 'files' ? 'topbtn on' : 'topbtn'} aria-pressed={page === 'files'} title="The Files page" onClick={() => openPage(page === 'files' ? null : 'files')}>
+          <Icon name="file" size={13} /> Files
+        </button>
         <span className="grow" />
+        <button className="topbtn" aria-label="Command palette" title={`Command palette (${paletteShortcut})`} onClick={() => setPalette(true)}>
+          Commands <kbd>{paletteShortcut}</kbd>
+        </button>
         <NeedsMeCount snapshot={snapshot} onOpen={openThreadPane} />
       </header>
       <Sidebar
@@ -117,9 +163,11 @@ export function App() {
         openThreadId={openThreadId}
         onOpenThread={openThreadPane}
         onNewThread={setNewThreadIn}
+        onThreadMenu={(thread, left, top) => setThreadMenu({ thread, left, top })}
       />
       <main id="main">
-        {gitOpen ? (
+        {filesKept && <FilesPage projects={projects} threads={threads} openThreadId={openThreadId} shown={page === 'files'} />}
+        {page === 'files' ? null : page === 'git' ? (
           <GitPage projects={projects} threads={threads} run={run} />
         ) : openThread?.state === 'archived' ? (
           <ArchivedPane key={openThread.id} thread={openThread} agent={snapshot?.agents.find((agent) => agent.id === openThread.agent)} />
@@ -131,6 +179,10 @@ export function App() {
             promptBox={snapshot?.promptBox ?? 'dock'}
             waits={snapshot?.waits.filter((wait) => wait.threadId === openThread.id) ?? []}
             run={run}
+            onMenu={(button) => {
+              const box = button.getBoundingClientRect();
+              setThreadMenu({ thread: openThread, left: box.right - 248, top: box.bottom + 4 });
+            }}
           />
         ) : (
           <MainEmpty snapshot={snapshot} adding={adding} onAdd={addProject} />
@@ -147,11 +199,25 @@ export function App() {
           }}
           onRename={() => {
             setMenu(null);
-            setRenaming(menu.project);
+            setRenaming({ kind: 'project', name: menu.project.name });
           }}
           onRemove={() => {
             setMenu(null);
             void removeProject(['project', 'remove', menu.project.name]);
+          }}
+        />
+      )}
+      {threadMenu && (
+        <ThreadMenu
+          at={threadMenu}
+          onClose={() => setThreadMenu(null)}
+          onRun={(argv) => {
+            setThreadMenu(null);
+            void run(argv);
+          }}
+          onRename={() => {
+            setThreadMenu(null);
+            setRenaming({ kind: 'thread', id: threadMenu.thread.id, title: threadMenu.thread.title });
           }}
         />
       )}
@@ -163,13 +229,27 @@ export function App() {
           onConfirm={() => void removeProject(confirmed(removing.argv, removing.confirm))}
         />
       )}
-      {renaming && (
+      {renaming?.kind === 'project' && (
         <RenameDialog
-          project={renaming}
+          title="Rename project"
+          field="Name"
+          value={renaming.name}
           onClose={() => setRenaming(null)}
           onRename={(name) => window.primum.run(['project', 'rename', renaming.name, name])}
         />
       )}
+      {renaming?.kind === 'thread' && (
+        <RenameDialog
+          title="Rename thread"
+          field="Title"
+          value={renaming.title}
+          onClose={() => setRenaming(null)}
+          onRename={(title) => window.primum.run(['thread', 'rename', String(renaming.id), title])}
+        />
+      )}
+      {diagnostics && <DiagnosticsDialog onClose={() => setDiagnostics(false)} />}
+      <UpdateCard offer={snapshot?.update ?? null} />
+      {palette && <CommandPalette actions={actions} thread={openThread} project={openProject} onClose={() => setPalette(false)} />}
       {newThreadIn && (
         <NewThreadDialog
           project={newThreadIn}
@@ -180,11 +260,21 @@ export function App() {
             const started = /Started the Thread (\d+) /.exec(reply.stdout);
             if (reply.exitCode === 0) {
               setNewThreadIn(null);
+              if (reply.notice) setNotice(reply.notice);
               if (started) openThreadPane(Number(started[1]));
             }
             return reply;
           }}
         />
+      )}
+      {notice && (
+        <div className="toast notice" role="status">
+          <Icon name="check" size={15} />
+          <span className="grow">{notice}</span>
+          <button className="iconbtn" aria-label="Dismiss" onClick={() => setNotice(null)}>
+            <Icon name="x" size={14} />
+          </button>
+        </div>
       )}
       {problem && (
         <div className="toast error" role="alert">
@@ -309,241 +399,6 @@ function ProjectMenu(props: {
   );
 }
 
-function RenameDialog(props: { project: SnapshotProject; onClose(): void; onRename(name: string): Promise<CliReply> }) {
-  const [name, setName] = useState(props.project.name);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const { onClose } = props;
-  useEffect(() => closeOnEscape(onClose), [onClose]);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    const reply = await props.onRename(name);
-    setBusy(false);
-    if (reply.exitCode === 0) props.onClose();
-    else setRefusal(reply.stderr.trim());
-  }
-
-  return (
-    <div className="modal-back" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
-      <form className="modal" role="dialog" aria-label="Rename project" onSubmit={submit}>
-        <div className="modal-head">
-          <h2>Rename project</h2>
-        </div>
-        <div className="modal-body">
-          <label className="field">
-            <span>Name</span>
-            <input value={name} autoFocus onFocus={(event) => event.currentTarget.select()} onChange={(event) => setName(event.target.value)} />
-          </label>
-          {refusal && (
-            <p className="refusal" role="alert">
-              {refusal}
-            </p>
-          )}
-        </div>
-        <div className="modal-foot">
-          <span className="grow" />
-          <button type="button" className="btn" onClick={props.onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="btn primary" disabled={busy || name.trim() === ''}>
-            Rename
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-function Sidebar(props: {
-  projects: SnapshotProject[];
-  threads: SnapshotThread[];
-  openThreadId: number | null;
-  onOpenThread(id: number): void;
-  onNewThread(project: SnapshotProject): void;
-}) {
-  const { projects } = props;
-  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set());
-  const toggle = (projectId: number) =>
-    setExpanded((current) => {
-      const next = new Set(current);
-      if (!next.delete(projectId)) next.add(projectId);
-      return next;
-    });
-  const row = (thread: SnapshotThread) => (
-    <button
-      key={thread.id}
-      className={`thread${thread.state === 'archived' ? ' archived' : ''}${thread.id === props.openThreadId ? ' on' : ''}`}
-      aria-current={thread.id === props.openThreadId ? 'page' : undefined}
-      onClick={() => props.onOpenThread(thread.id)}
-    >
-      <StatusMark status={thread.status} />
-      <span className="thread-title">{thread.title}</span>
-      <small className="thread-branch">{thread.branch}</small>
-    </button>
-  );
-  return (
-    <aside id="side" aria-label="Threads">
-      <section className="sec" aria-label="Pinned">
-        <div className="sec-head plain">
-          <Icon name="pin" size={12} />
-          <h3 className="sec-label">Pinned</h3>
-        </div>
-        <div className="empty-row">No pinned threads.</div>
-      </section>
-      {projects.map((project) => {
-        const threads = props.threads.filter((thread) => thread.projectId === project.id);
-        const live = threads.filter((thread) => thread.state !== 'archived');
-        const archived = threads.filter((thread) => thread.state === 'archived');
-        const open = expanded.has(project.id) || archived.some((thread) => thread.id === props.openThreadId);
-        return (
-          <section className="sec" key={project.id} aria-label={project.name}>
-            <div className="sec-head">
-              <ProjectMark id={project.id} icon={project.icon} size={20} />
-              <h3 className="sec-name">{project.name}</h3>
-              {project.pinned && (
-                <span className="pinmark" title="Pinned" aria-label="Pinned">
-                  <Icon name="pin" size={12} />
-                </span>
-              )}
-              <span className="count">{live.length}</span>
-              <button className="iconbtn" aria-label={`New thread in ${project.name}`} title="New thread" onClick={() => props.onNewThread(project)}>
-                <Icon name="plus" size={14} />
-              </button>
-            </div>
-            {live.length === 0 && <div className="empty-row">{archived.length === 0 ? 'No threads yet.' : 'No live threads.'}</div>}
-            {live.map(row)}
-            {archived.length > 0 && (
-              <>
-                <button className="archived-toggle" aria-expanded={open} onClick={() => toggle(project.id)}>
-                  <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} /> Archived ({archived.length})
-                </button>
-                {open && archived.map(row)}
-              </>
-            )}
-          </section>
-        );
-      })}
-    </aside>
-  );
-}
-
-function StatusMark({ status }: { status: SnapshotThread['status'] }) {
-  switch (status) {
-    case 'working':
-      return <span className="mark spin" role="img" aria-label="Working" title="Working" />;
-    case 'finished':
-      return (
-        <span className="mark st green" role="img" aria-label="Finished" title="Finished">
-          <Icon name="check" size={13} />
-        </span>
-      );
-    case 'needs-me':
-      return (
-        <span className="mark st red" role="img" aria-label="Needs me" title="Needs me">
-          <Icon name="warn" size={13} />
-        </span>
-      );
-    default:
-      return null;
-  }
-}
-
-function ThreadPane(props: {
-  thread: SnapshotThread;
-  agent: SnapshotAgent | undefined;
-  promptBox: Snapshot['promptBox'];
-  waits: Wait[];
-  run(argv: string[]): Promise<CliReply>;
-}) {
-  const { thread } = props;
-  const id = String(thread.id);
-  const chat = props.agent?.chat === true && thread.readerDrift === null;
-  const [view, setView] = useState<'chat' | 'terminal'>('chat');
-  const shown = chat ? view : 'terminal';
-  const turns = useChatTurns(thread.id, thread.chatVersion, chat);
-  const [archiving, setArchiving] = useState<Confirm | null>(null);
-  const { run } = props;
-
-  const interrupted = thread.state === 'running' && props.waits.some((wait) => wait.card.kind === 'error' && wait.card.restart);
-  const resumed = useRef(false);
-  useEffect(() => {
-    if (!interrupted || resumed.current) return;
-    resumed.current = true;
-    void run(['thread', 'resume', id]);
-  }, [interrupted, run, id]);
-
-  async function archive() {
-    const reply = await run(['thread', 'archive', id]);
-    if (reply.confirm) setArchiving(reply.confirm);
-  }
-
-  useEffect(() => {
-    if (!chat) return;
-    // The capture phase comes before the terminal, which would type the key into the Agent.
-    const listener = (event: globalThis.KeyboardEvent) => {
-      if (!event.ctrlKey || event.code !== 'Backquote') return;
-      event.preventDefault();
-      event.stopPropagation();
-      setView((current) => (current === 'chat' ? 'terminal' : 'chat'));
-    };
-    window.addEventListener('keydown', listener, true);
-    return () => window.removeEventListener('keydown', listener, true);
-  }, [chat]);
-
-  return (
-    <div className="thread-pane">
-      <header className="thread-head">
-        <h2 className="grow">{thread.title}</h2>
-        <span className="chip" title="Branch">
-          <Icon name="branch" size={13} /> {thread.branch}
-        </span>
-        <span className="chip faint">{props.agent?.displayName ?? thread.agent}</span>
-        {chat && (
-          <div className="seg" role="group" aria-label="View" title="Ctrl+` switches the view">
-            <button className={shown === 'chat' ? 'on' : ''} aria-pressed={shown === 'chat'} onClick={() => setView('chat')}>
-              Chat
-            </button>
-            <button className={shown === 'terminal' ? 'on' : ''} aria-pressed={shown === 'terminal'} onClick={() => setView('terminal')}>
-              Terminal
-            </button>
-          </div>
-        )}
-        {thread.state === 'running' ? (
-          <button className="btn" onClick={() => void props.run(['thread', 'stop', id])}>
-            <Icon name="stop" size={12} /> Stop
-          </button>
-        ) : (
-          <button className="btn" onClick={() => void props.run(['thread', 'resume', id])}>
-            <Icon name="play" size={12} /> Resume
-          </button>
-        )}
-        <button className="btn" title="Stop the Agent and remove the Thread worktree; the branch stays" onClick={() => void archive()}>
-          <Icon name="archive" size={12} /> Archive
-        </button>
-      </header>
-      {archiving && <ArchiveDialog thread={thread} confirm={archiving} onClose={() => setArchiving(null)} />}
-      {props.agent?.chat === true && thread.readerDrift !== null && (
-        <div className="drift" role="status">
-          <Icon name="warn" size={13} /> The Chat view is off for this Thread: Primum does not know the {thread.readerDrift} format of this
-          Agent version. The Terminal view shows everything.
-        </div>
-      )}
-      {shown === 'chat' ? (
-        <div className="conv">
-          <ChatView turns={turns}>
-            {props.waits.length > 0 && <NeedsMeCards threadId={thread.id} waits={props.waits} run={props.run} onTerminal={() => setView('terminal')} />}
-          </ChatView>
-          <PromptBox threadId={thread.id} kind={props.promptBox} run={props.run} onTerminal={() => setView('terminal')} />
-        </div>
-      ) : (
-        <TerminalView threadId={thread.id} onResume={() => void props.run(['thread', 'resume', id])} />
-      )}
-    </div>
-  );
-}
-
 function NewThreadDialog(props: {
   project: SnapshotProject;
   agents: SnapshotAgent[];
@@ -556,8 +411,6 @@ function NewThreadDialog(props: {
   const [branch, setBranch] = useState('');
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const { onClose } = props;
-  useEffect(() => closeOnEscape(onClose), [onClose]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -571,41 +424,13 @@ function NewThreadDialog(props: {
   }
 
   return (
-    <div className="modal-back" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
-      <form className="modal" role="dialog" aria-label="New thread" onSubmit={submit}>
-        <div className="modal-head">
-          <h2>New thread in {props.project.name}</h2>
-        </div>
-        <div className="modal-body">
-          <label className="field">
-            <span>Title</span>
-            <input value={title} autoFocus placeholder="What should the Agent do?" onChange={(event) => setTitle(event.target.value)} />
-          </label>
-          <label className="field">
-            <span>Agent</span>
-            <select value={agent} onChange={(event) => setAgent(event.target.value)}>
-              {props.agents.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.displayName}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Base branch</span>
-            <input value={base} onChange={(event) => setBase(event.target.value)} />
-          </label>
-          <label className="field">
-            <span>Branch</span>
-            <input value={branch} placeholder="Named after the title, or an existing branch" onChange={(event) => setBranch(event.target.value)} />
-          </label>
-          {refusal && (
-            <p className="refusal" role="alert">
-              {refusal}
-            </p>
-          )}
-        </div>
-        <div className="modal-foot">
+    <Modal
+      label="New thread"
+      title={`New thread in ${props.project.name}`}
+      onClose={props.onClose}
+      onSubmit={submit}
+      foot={
+        <>
           <span className="grow" />
           <button type="button" className="btn" onClick={props.onClose}>
             Cancel
@@ -613,9 +438,37 @@ function NewThreadDialog(props: {
           <button type="submit" className="btn primary" disabled={busy || title.trim() === '' || agent === ''}>
             {busy ? <span className="spin" /> : null} Start
           </button>
-        </div>
-      </form>
-    </div>
+        </>
+      }
+    >
+      <label className="field">
+        <span>Title</span>
+        <input value={title} autoFocus placeholder="What should the Agent do?" onChange={(event) => setTitle(event.target.value)} />
+      </label>
+      <label className="field">
+        <span>Agent</span>
+        <select value={agent} onChange={(event) => setAgent(event.target.value)}>
+          {props.agents.map((option) => (
+            <option key={option.id} value={option.id}>
+              {option.displayName}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field">
+        <span>Base branch</span>
+        <input value={base} onChange={(event) => setBase(event.target.value)} />
+      </label>
+      <label className="field">
+        <span>Branch</span>
+        <input value={branch} placeholder="Named after the title, or an existing branch" onChange={(event) => setBranch(event.target.value)} />
+      </label>
+      {refusal && (
+        <p className="refusal" role="alert">
+          {refusal}
+        </p>
+      )}
+    </Modal>
   );
 }
 

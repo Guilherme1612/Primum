@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { bodyMost, type Check, type MergeMethod, type OpenPullRequest, type PullRequest, type PullRequestView } from '@primum/server/pull-request-view';
 import type { CliReply } from '../api.ts';
-import { closeOnEscape } from './keys.ts';
 import { Icon } from './icons.tsx';
+import { Modal } from './modal.tsx';
 
 type Step = (argv: string[]) => Promise<CliReply>;
 
@@ -181,12 +181,11 @@ function PullRequestForm(props: {
   onClose(): void;
   onSend(argv: string[]): Promise<void>;
 }) {
-  const { view, editing, onClose } = props;
+  const { view, editing } = props;
   const [title, setTitle] = useState(editing?.title ?? props.title);
   const [body, setBody] = useState(editing?.body ?? '');
   const [draft, setDraft] = useState(editing?.draft ?? false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => closeOnEscape(onClose), [onClose]);
   const heading = editing ? `Edit the pull request #${editing.number}` : `Open a pull request from ${view.branch}`;
 
   async function submit(event: FormEvent) {
@@ -206,30 +205,13 @@ function PullRequestForm(props: {
   }
 
   return (
-    <div className="modal-back" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
-      <form className="modal wide" role="dialog" aria-label={heading} onSubmit={submit}>
-        <div className="modal-head">
-          <h2>{heading}</h2>
-        </div>
-        <div className="modal-body">
-          <label className="field">
-            <span>Title</span>
-            <input value={title} maxLength={200} autoFocus onChange={(event) => setTitle(event.target.value)} />
-          </label>
-          <label className="field">
-            <span>Body</span>
-            <textarea rows={6} value={body} maxLength={bodyMost} onChange={(event) => setBody(event.target.value)} />
-          </label>
-          <label className="check">
-            <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} />
-            Draft
-          </label>
-          <p className="pr-where">
-            Pushes {view.branch} to <span className="mono">{props.remote}</span> when it has new commits, then{' '}
-            {editing ? `updates the pull request #${editing.number}` : `opens a pull request into ${view.base}`} on {view.host}.
-          </p>
-        </div>
-        <div className="modal-foot">
+    <Modal
+      label={heading}
+      size="wide"
+      onClose={props.onClose}
+      onSubmit={submit}
+      foot={
+        <>
           <span className="grow" />
           <button type="button" className="btn" onClick={props.onClose}>
             Cancel
@@ -237,9 +219,26 @@ function PullRequestForm(props: {
           <button type="submit" className="btn primary" disabled={busy || title.trim() === ''}>
             {busy ? <span className="spin" /> : null} {editing ? 'Update pull request' : 'Open pull request'}
           </button>
-        </div>
-      </form>
-    </div>
+        </>
+      }
+    >
+      <label className="field">
+        <span>Title</span>
+        <input value={title} maxLength={200} autoFocus onChange={(event) => setTitle(event.target.value)} />
+      </label>
+      <label className="field">
+        <span>Body</span>
+        <textarea rows={6} value={body} maxLength={bodyMost} onChange={(event) => setBody(event.target.value)} />
+      </label>
+      <label className="check">
+        <input type="checkbox" checked={draft} onChange={(event) => setDraft(event.target.checked)} />
+        Draft
+      </label>
+      <p className="pr-where">
+        Pushes {view.branch} to <span className="mono">{props.remote}</span> when it has new commits, then{' '}
+        {editing ? `updates the pull request #${editing.number}` : `opens a pull request into ${view.base}`} on {view.host}.
+      </p>
+    </Modal>
   );
 }
 
@@ -251,58 +250,18 @@ function MergeDialog(props: {
   onClose(): void;
   onMerge(method: MergeMethod): Promise<void>;
 }) {
-  const { view, pullRequest, onClose } = props;
+  const { view, pullRequest } = props;
   const [method, setMethod] = useState(view.defaultMethod);
-  useEffect(() => closeOnEscape(onClose), [onClose]);
   const blocked = pullRequest.blocked ?? (pullRequest.methods.length === 0 ? `${view.host} allows no merge method for it.` : null);
   const heading = `Merge the pull request #${pullRequest.number}`;
 
   return (
-    <div className="modal-back" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
-      <div className="modal wide" role="dialog" aria-label={heading}>
-        <div className="modal-head">
-          <h2>{heading}</h2>
-        </div>
-        <div className="modal-body">
-          <p>{pullRequest.title}</p>
-          <p className="pr-where">
-            {view.branch} into {view.base} on {view.host}, remote <span className="mono">{props.remote}</span>
-          </p>
-          <div className="field">
-            <span>Approvals</span>
-            <p>{pullRequest.approvals.length === 0 ? 'None yet' : pullRequest.approvals.join(', ')}</p>
-          </div>
-          <div className="field">
-            <span>Checks</span>
-            {pullRequest.checks.length === 0 ? (
-              <p>None</p>
-            ) : (
-              <ul className="files pr-checks" aria-label="Checks">
-                {pullRequest.checks.map((check, index) => (
-                  <li key={`${index}:${check.name}`}>
-                    <span className={`pr-check ${check.state}`}>{check.state}</span> {check.name}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          {blocked !== null ? (
-            <div className="lost" role="note" aria-label="Why it cannot merge">
-              <Icon name="warn" size={13} /> <span>It cannot merge yet. {blocked}</span>
-            </div>
-          ) : (
-            <div className="pr-methods" role="radiogroup" aria-label="Merge method">
-              <span>Merge method</span>
-              {pullRequest.methods.map((one) => (
-                <label key={one} className="check">
-                  <input type="radio" name="merge-method" checked={method === one} onChange={() => setMethod(one)} />
-                  {methodNames[one]}
-                </label>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="modal-foot">
+    <Modal
+      label={heading}
+      size="wide"
+      onClose={props.onClose}
+      foot={
+        <>
           <span className="grow" />
           <button type="button" className="btn" autoFocus={blocked !== null} onClick={props.onClose}>
             {blocked === null ? 'Cancel' : 'Close'}
@@ -312,8 +271,46 @@ function MergeDialog(props: {
               Merge
             </button>
           )}
-        </div>
+        </>
+      }
+    >
+      <p>{pullRequest.title}</p>
+      <p className="pr-where">
+        {view.branch} into {view.base} on {view.host}, remote <span className="mono">{props.remote}</span>
+      </p>
+      <div className="field">
+        <span>Approvals</span>
+        <p>{pullRequest.approvals.length === 0 ? 'None yet' : pullRequest.approvals.join(', ')}</p>
       </div>
-    </div>
+      <div className="field">
+        <span>Checks</span>
+        {pullRequest.checks.length === 0 ? (
+          <p>None</p>
+        ) : (
+          <ul className="files pr-checks" aria-label="Checks">
+            {pullRequest.checks.map((check, index) => (
+              <li key={`${index}:${check.name}`}>
+                <span className={`pr-check ${check.state}`}>{check.state}</span> {check.name}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {blocked !== null ? (
+        <div className="lost" role="note" aria-label="Why it cannot merge">
+          <Icon name="warn" size={13} /> <span>It cannot merge yet. {blocked}</span>
+        </div>
+      ) : (
+        <div className="pr-methods" role="radiogroup" aria-label="Merge method">
+          <span>Merge method</span>
+          {pullRequest.methods.map((one) => (
+            <label key={one} className="check">
+              <input type="radio" name="merge-method" checked={method === one} onChange={() => setMethod(one)} />
+              {methodNames[one]}
+            </label>
+          ))}
+        </div>
+      )}
+    </Modal>
   );
 }

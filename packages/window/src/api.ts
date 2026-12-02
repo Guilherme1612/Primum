@@ -1,13 +1,20 @@
 import type { ChatPage, SlashList } from '@primum/server/chat';
+import type { CommandInfo } from '@primum/server/commands-view';
+import type { FileList, FileRead, FileSaved, FolderRef, ThreadDiff } from '@primum/server/files-view';
 import type { Confirm } from '@primum/server/git-rules';
 import type { GitView } from '@primum/server/git-view';
 import type { PullRequestView } from '@primum/server/pull-request-view';
 import type { Snapshot } from '@primum/server/snapshot';
+import type { TerminalKind } from '@primum/server/terminal-protocol';
+
+// The id of the installed app: its installer gives it to the Start menu shortcut.
+export const appId = 'app.primum';
 
 // The reply of `POST /cli`: what `primum` would print, and its exit code. `undo`: the
 // local step the Undo toast takes back. `confirm`: the step asks first; the window shows
-// the Dialog, then runs the same Command again with `--yes`.
-export type CliReply = { stdout: string; stderr: string; exitCode: number; undo?: number; confirm?: Confirm };
+// the Dialog, then runs the same Command again with `--yes`. `notice`: a line the window
+// shows in a toast.
+export type CliReply = { stdout: string; stderr: string; exitCode: number; undo?: number; confirm?: Confirm; notice?: string };
 
 // What a Terminal view gets from the main process. `reset` comes before each
 // connection: the next `output` holds the saved output again.
@@ -24,11 +31,14 @@ export type PrimumApi = {
   onSnapshot(callback: (snapshot: Snapshot) => void): () => void;
   // Opens the folder dialog; null when the user cancels.
   pickFolder(): Promise<string | null>;
-  // Follows the terminal of one Thread until the returned function is called.
-  openTerminal(threadId: number, callback: (event: TerminalEvent) => void): () => void;
-  // Keys and size from a Terminal view. They are not Commands.
-  terminalInput(threadId: number, data: string): void;
-  terminalResize(threadId: number, cols: number, rows: number): void;
+  // Follows one terminal of a Thread, its Agent's or its Thread shell, until the returned
+  // function is called.
+  openTerminal(threadId: number, kind: TerminalKind, callback: (event: TerminalEvent) => void): () => void;
+  // Keys and size from a Terminal view or a Thread shell. They are not Commands.
+  terminalInput(threadId: number, kind: TerminalKind, data: string): void;
+  terminalResize(threadId: number, kind: TerminalKind, cols: number, rows: number): void;
+  // The command table, for the command palette.
+  commands(): Promise<CommandInfo[] | { problem: string }>;
   // The Chat view turns of a Thread changed after the version `since`; null when the
   // server cannot answer now.
   chat(threadId: number, since: number): Promise<ChatPage | null>;
@@ -39,10 +49,23 @@ export type PrimumApi = {
   pullRequest(threadId: number): Promise<PullRequestView | { problem: string }>;
   // Opens the pull request of a Thread in the default browser; gives the problem, or null once it opened.
   openPullRequest(threadId: number): Promise<string | null>;
+  // The Files page: the files of a Thread worktree or of a Main checkout, one file, a
+  // save (not a Command; the server refuses it in a Main checkout), and a Thread's diff.
+  files(where: FolderRef): Promise<FileList | { problem: string }>;
+  readFile(where: FolderRef, path: string): Promise<FileRead | { problem: string }>;
+  saveFile(where: FolderRef, path: string, text: string, version: string): Promise<FileSaved | { problem: string }>;
+  diff(threadId: number): Promise<ThreadDiff | { problem: string }>;
   // Runs `primum stop --all`, then quits; gives the reply when the stop failed.
   stopAllAndQuit(): Promise<CliReply>;
   // Calls back with a Thread to open: the user clicked its desktop notification.
   onOpenThread(callback: (threadId: number) => void): () => void;
+  // The page shows the sidebar with the first snapshot: the window logs its start-up time once.
+  shown(): void;
+  // Writes a Diagnostics bundle to Downloads and shows it in the file manager; gives the
+  // problem, or null once it is saved.
+  saveDiagnostics(crashDumps: boolean): Promise<string | null>;
+  // Opens the logs folder in the file manager; gives the problem, or null.
+  openLogsFolder(): Promise<string | null>;
 };
 
 export const channels = {
@@ -60,6 +83,14 @@ export const channels = {
   gitView: 'primum:git-view',
   pullRequest: 'primum:pull-request',
   openPullRequest: 'primum:open-pull-request',
+  files: 'primum:files',
+  readFile: 'primum:read-file',
+  saveFile: 'primum:save-file',
+  diff: 'primum:diff',
+  commands: 'primum:commands',
   stopAllAndQuit: 'primum:stop-all-and-quit',
   openThread: 'primum:open-thread',
+  shown: 'primum:shown',
+  saveDiagnostics: 'primum:save-diagnostics',
+  openLogsFolder: 'primum:open-logs-folder',
 } as const;

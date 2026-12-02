@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { primumHome } from '@primum/server/home';
+import { primumHome, windowsTool } from '@primum/server/home';
 import { parseConfirm } from '@primum/server/git-rules';
 import { isProjectIcon } from '@primum/server/project-icon';
 import { readRunFile, type RunFile } from '@primum/server/run-file';
@@ -14,16 +15,23 @@ const notRunning: CliReply = { stdout: '', stderr: 'Primum is not running. Close
 
 export type ServerLink = {
   run(argv: string[]): Promise<CliReply>;
-  // Follows a Thread's terminal until the signal aborts, and connects again when the
-  // stream breaks; each connection starts with `reset`, then the saved output.
-  followTerminal(threadId: number, onEvent: (event: TerminalEvent) => void, signal: AbortSignal): void;
-  // Sends keys or a size to a Thread's terminal; a lost one is not sent again.
+  // Follows a terminal stream, such as `/threads/3/terminal`, until the signal aborts, and
+  // connects again when the stream breaks; each connection starts with `reset`, then the
+  // saved output.
+  followTerminal(path: string, onEvent: (event: TerminalEvent) => void, signal: AbortSignal): void;
+  // Sends keys or a size to a Thread's terminal, in the order of the calls; a lost one is
+  // not sent again.
   post(path: string, body: unknown): void;
   // A read from the server: its status and JSON body, or undefined when it does not answer.
   get(path: string): Promise<{ status: number; body: unknown } | undefined>;
+  // A write that is not a Command, such as a file save: the same answer as `get`.
+  submit(path: string, body: unknown): Promise<{ status: number; body: unknown } | undefined>;
+  // True once this window started the server, because none answered.
+  startedServer(): boolean;
 };
 
-export function followServer(serverMain: string, onSnapshot: (snapshot: Snapshot) => void): ServerLink {
+// `program`: the server's entry file, and what it adds to the environment it gets.
+export function followServer(program: { main: string; env: NodeJS.ProcessEnv }, onSnapshot: (snapshot: Snapshot) => void): ServerLink {
   const home = primumHome();
 
   async function answering(): Promise<RunFile | undefined> {
@@ -38,20 +46,14 @@ export function followServer(serverMain: string, onSnapshot: (snapshot: Snapshot
   }
 
   let starting: Promise<RunFile> | undefined;
+  let spawned = false;
 
   function joinOrStart(): Promise<RunFile> {
     starting ??= (async () => {
       const running = await answering();
       if (running) return running;
-      // ELECTRON_RUN_AS_NODE makes Electron's own binary run the server as plain Node.
-      const child = spawn(process.execPath, [serverMain], {
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      child.on('error', () => {});
-      child.unref();
+      spawned = true;
+      startServer(program);
       const deadline = Date.now() + startTimeoutMs;
       while (Date.now() < deadline) {
         await sleep(150);
@@ -79,11 +81,11 @@ export function followServer(serverMain: string, onSnapshot: (snapshot: Snapshot
     }
   }
 
-  async function followTerminal(threadId: number, onEvent: (event: TerminalEvent) => void, signal: AbortSignal): Promise<void> {
+  async function followTerminal(path: string, onEvent: (event: TerminalEvent) => void, signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       try {
         const run = await joinOrStart();
-        const response = await fetch(url(run, `/threads/${threadId}/terminal`), { headers: auth(run), signal });
+        const response = await fetch(url(run, path), { headers: auth(run), signal });
         if (response.ok && response.body) {
           onEvent({ kind: 'reset' });
           for await (const { event, data } of events(response.body)) {
@@ -96,31 +98,39 @@ export function followServer(serverMain: string, onSnapshot: (snapshot: Snapshot
     }
   }
 
+  // A GET, or a POST of `body`: the status and JSON body, or undefined when the server does not answer.
+  async function ask(path: string, body?: unknown): Promise<{ status: number; body: unknown } | undefined> {
+    const run = readRunFile(home);
+    if (!run) return undefined;
+    try {
+      const response = await fetch(
+        url(run, path),
+        body === undefined
+          ? { headers: auth(run) }
+          : { method: 'POST', headers: { ...auth(run), 'content-type': 'application/json' }, body: JSON.stringify(body) },
+      );
+      return { status: response.status, body: parseJson(await response.text()) };
+    } catch {
+      return undefined;
+    }
+  }
+
+  // Two posts on their way at once can reach the terminal in either order, and a typed
+  // `work` then reaches the Agent as `wor\rk`. So a post goes once the one before it is answered.
+  let posting: Promise<unknown> = Promise.resolve();
+
   void follow();
 
   return {
-    followTerminal(threadId, onEvent, signal) {
-      void followTerminal(threadId, onEvent, signal);
+    followTerminal(path, onEvent, signal) {
+      void followTerminal(path, onEvent, signal);
     },
     post(path, body) {
-      const run = readRunFile(home);
-      if (!run) return;
-      fetch(url(run, path), {
-        method: 'POST',
-        headers: { ...auth(run), 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      }).catch(() => {});
+      posting = posting.then(() => ask(path, body));
     },
-    async get(path) {
-      const run = readRunFile(home);
-      if (!run) return undefined;
-      try {
-        const response = await fetch(url(run, path), { headers: auth(run) });
-        return { status: response.status, body: parseJson(await response.text()) };
-      } catch {
-        return undefined;
-      }
-    },
+    get: (path) => ask(path),
+    submit: (path, body) => ask(path, body),
+    startedServer: () => spawned,
     async run(argv) {
       const run = readRunFile(home);
       if (!run) return notRunning;
@@ -146,6 +156,33 @@ function url(run: RunFile, path: string): string {
 function auth(run: RunFile): Record<string, string> {
   return { authorization: `Bearer ${run.token}` };
 }
+
+// On Windows, Node gives a child every inheritable handle of this process, and Chromium holds
+// the pipe of a GPU or page process inheritable while it starts one. A server started in that
+// moment keeps the pipe open after the GPU process is gone, and then the window hangs when it
+// quits, because it waits for the GPU process forever. So on Windows the shell starts the
+// server: PowerShell's Start-Process gives a child none of the parent's handles.
+// ELECTRON_RUN_AS_NODE makes Electron's own binary run the server as plain Node.
+function startServer(program: { main: string; env: NodeJS.ProcessEnv }): void {
+  const env = { ...process.env, ...program.env, ELECTRON_RUN_AS_NODE: '1' };
+  const child =
+    process.platform === 'win32'
+      ? spawn(windowsTool(join('WindowsPowerShell', 'v1.0', 'powershell.exe')), ['-NoProfile', '-NonInteractive', '-Command', startOnWindows], {
+          env: { ...env, PRIMUM_SERVER_EXE: process.execPath, PRIMUM_SERVER_MAIN: program.main },
+          stdio: 'ignore',
+          windowsHide: true,
+        })
+      : spawn(process.execPath, [program.main], { env, detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+}
+
+// The paths come in the environment, so no quoting of them reaches the script.
+const startOnWindows = [
+  '$exe = $env:PRIMUM_SERVER_EXE; $main = $env:PRIMUM_SERVER_MAIN',
+  'Remove-Item Env:PRIMUM_SERVER_EXE, Env:PRIMUM_SERVER_MAIN',
+  `Start-Process -FilePath $exe -ArgumentList ('"' + $main + '"') -WindowStyle Hidden`,
+].join('; ');
 
 async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<{ event: string; data: string }> {
   const decoder = new TextDecoder();
@@ -191,7 +228,20 @@ function parseSnapshot(data: string): Snapshot | undefined {
   const waits = parseAll(fields['waits'], parseWait);
   const promptBox = fields['promptBox'];
   if (promptBox !== 'dock' && promptBox !== 'line') return undefined;
-  return projects && threads && agents && waits ? { projects, threads, agents, promptBox, waits } : undefined;
+  const update = fields['update'] === null ? null : parseUpdate(fields['update']);
+  return projects && threads && agents && waits && update !== undefined ? { projects, threads, agents, promptBox, waits, update } : undefined;
+}
+
+type UpdateOffer = NonNullable<Snapshot['update']>;
+
+const updateSteps = ['ready', 'downloading', 'held', 'installing'] as const satisfies readonly UpdateOffer['step'][];
+
+function parseUpdate(value: unknown): UpdateOffer | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { version, stopsAgents, step, problem } = value as Record<string, unknown>;
+  if (!isText(version) || typeof stopsAgents !== 'boolean' || (problem !== null && !isText(problem))) return undefined;
+  const known = updateSteps.find((one) => one === step);
+  return known && { version, stopsAgents, step: known, problem };
 }
 
 type Wait = Snapshot['waits'][number];
@@ -262,25 +312,28 @@ function parseProject(value: unknown): SnapshotProject | undefined {
 
 function parseThread(value: unknown): SnapshotThread | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { id, projectId, agent, title, branch, baseBranch, state, status, readerDrift, chatVersion, createdAt, archivedAt } = value as Record<string, unknown>;
+  const fields = value as Record<string, unknown>;
+  const { id, projectId, agent, title, branch, baseBranch, state, status, pinned, shell, hooks, readerDrift, chatVersion, createdAt, archivedAt } = fields;
   if (typeof id !== 'number' || typeof projectId !== 'number') return undefined;
   if (!isText(agent) || !isText(title) || !isText(branch) || !isText(baseBranch)) return undefined;
   if (state !== 'running' && state !== 'stopped' && state !== 'archived') return undefined;
   if (status !== null && status !== 'working' && status !== 'finished' && status !== 'needs-me') return undefined;
   if (!isTextOrNull(readerDrift) || typeof chatVersion !== 'number' || !isText(createdAt) || !isTextOrNull(archivedAt)) return undefined;
-  return { id, projectId, agent, title, branch, baseBranch, state, status, readerDrift, chatVersion, createdAt, archivedAt };
+  if (typeof pinned !== 'boolean' || typeof shell !== 'boolean' || typeof hooks !== 'boolean') return undefined;
+  return { id, projectId, agent, title, branch, baseBranch, state, status, pinned, shell, hooks, readerDrift, chatVersion, createdAt, archivedAt };
 }
 
 function parseAgent(value: unknown): SnapshotAgent | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { id, displayName, chat } = value as Record<string, unknown>;
-  return isText(id) && isText(displayName) && typeof chat === 'boolean' ? { id, displayName, chat } : undefined;
+  const { id, displayName, chat, hookHint } = value as Record<string, unknown>;
+  return isText(id) && isText(displayName) && typeof chat === 'boolean' && isTextOrNull(hookHint) ? { id, displayName, chat, hookHint } : undefined;
 }
 
 function parseReply(value: unknown): CliReply | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { stdout, stderr, exitCode, undo, confirm } = value as Record<string, unknown>;
+  const { stdout, stderr, exitCode, undo, confirm, notice } = value as Record<string, unknown>;
   if (typeof stdout !== 'string' || typeof stderr !== 'string' || typeof exitCode !== 'number') return undefined;
+  if (notice !== undefined && typeof notice !== 'string') return undefined;
   const parsedConfirm = confirm === undefined ? undefined : parseConfirm(confirm);
   if ((undo !== undefined && !Number.isSafeInteger(undo)) || (confirm !== undefined && !parsedConfirm)) return undefined;
   return {
@@ -289,5 +342,6 @@ function parseReply(value: unknown): CliReply | undefined {
     exitCode,
     ...(typeof undo === 'number' ? { undo } : {}),
     ...(parsedConfirm ? { confirm: parsedConfirm } : {}),
+    ...(notice === undefined ? {} : { notice }),
   };
 }

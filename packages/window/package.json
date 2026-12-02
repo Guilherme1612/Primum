@@ -5,19 +5,22 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
-    "build": "node build.ts"
+    "build": "node build.ts",
+    "package": "node package.ts"
   },
   "devDependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
     "@playwright/test": "1.65.1",
+    "@primum/server": "*",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "electron": "45.5.0",
-    "esbuild": "0.28.2"
-  },
-  "dependencies": {
-    "@primum/server": "0.1.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.1",
+    "esbuild": "0.28.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   }

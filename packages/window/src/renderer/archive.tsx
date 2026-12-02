@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Confirm } from '@primum/server/git-rules';
 import type { SnapshotAgent, SnapshotThread } from '@primum/server/snapshot';
 import { ChatView, useChatTurns } from './chat-view.tsx';
 import { Icon } from './icons.tsx';
-import { closeOnEscape } from './keys.ts';
+import { Modal } from './modal.tsx';
 import { TerminalView } from './terminal-view.tsx';
 
 export function ArchivedPane(props: { thread: SnapshotThread; agent: SnapshotAgent | undefined }) {
@@ -64,7 +64,6 @@ export function ArchiveDialog(props: { thread: SnapshotThread; confirm: Confirm;
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  useEffect(() => closeOnEscape(onClose), [onClose]);
 
   async function answer(option: string[]) {
     setBusy(true);
@@ -75,29 +74,12 @@ export function ArchiveDialog(props: { thread: SnapshotThread; confirm: Confirm;
   }
 
   return (
-    <div className="modal-back" onClick={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="modal wide" role="dialog" aria-label={confirm.step}>
-        <div className="modal-head">
-          <h2>{confirm.step}</h2>
-        </div>
-        <div className="modal-body">
-          <p>The Thread worktree has uncommitted changes. Commit them, discard them, or keep the Thread live.</p>
-          {confirm.lost !== null && (
-            <div className="lost" role="note" aria-label="What is lost">
-              <Icon name="warn" size={13} /> <span>Discard loses: {confirm.lost}</span>
-            </div>
-          )}
-          <label className="field">
-            <span>Commit message</span>
-            <input value={message} placeholder={`Commit on ${thread.branch}`} onChange={(event) => setMessage(event.target.value)} />
-          </label>
-          {refusal && (
-            <p className="refusal" role="alert">
-              {refusal}
-            </p>
-          )}
-        </div>
-        <div className="modal-foot">
+    <Modal
+      label={confirm.step}
+      size="wide"
+      onClose={onClose}
+      foot={
+        <>
           <button type="button" className="btn" autoFocus disabled={busy} onClick={() => void answer(['--keep'])}>
             Keep the worktree
           </button>
@@ -108,8 +90,24 @@ export function ArchiveDialog(props: { thread: SnapshotThread; confirm: Confirm;
           <button type="button" className="btn primary" disabled={busy || message.trim() === ''} onClick={() => void answer(['--commit', message.trim()])}>
             Commit and archive
           </button>
+        </>
+      }
+    >
+      <p>The Thread worktree has uncommitted changes. Commit them, discard them, or keep the Thread live.</p>
+      {confirm.lost !== null && (
+        <div className="lost" role="note" aria-label="What is lost">
+          <Icon name="warn" size={13} /> <span>Discard loses: {confirm.lost}</span>
         </div>
-      </div>
-    </div>
+      )}
+      <label className="field">
+        <span>Commit message</span>
+        <input value={message} placeholder={`Commit on ${thread.branch}`} onChange={(event) => setMessage(event.target.value)} />
+      </label>
+      {refusal && (
+        <p className="refusal" role="alert">
+          {refusal}
+        </p>
+      )}
+    </Modal>
   );
 }

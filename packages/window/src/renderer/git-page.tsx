@@ -5,6 +5,7 @@ import type { SnapshotProject, SnapshotThread } from '@primum/server/snapshot';
 import type { CliReply } from '../api.ts';
 import { Icon, ProjectMark } from './icons.tsx';
 import { closeOnEscape } from './keys.ts';
+import { Modal } from './modal.tsx';
 import { PullRequestRow } from './pull-request.tsx';
 import { confirmed, StepDialog } from './step-dialog.tsx';
 
@@ -347,8 +348,6 @@ function CommitSheet(props: {
   const [message, setMessage] = useState('');
   const [push, setPush] = useState(!props.askOutward);
   const [busy, setBusy] = useState(false);
-  const { onClose } = props;
-  useEffect(() => closeOnEscape(onClose), [onClose]);
   const files = lane.changes ?? [];
 
   async function submit(event: FormEvent) {
@@ -358,42 +357,13 @@ function CommitSheet(props: {
   }
 
   return (
-    <div className="modal-back" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
-      <form className="modal wide" role="dialog" aria-label={`Commit on ${lane.branch}`} onSubmit={submit}>
-        <div className="modal-head">
-          <h2>Commit on {lane.branch}</h2>
-        </div>
-        <div className="modal-body">
-          <label className="field">
-            <span>Message</span>
-            <textarea rows={3} value={message} autoFocus onChange={(event) => setMessage(event.target.value)} />
-          </label>
-          <div className="field">
-            <span>{files.length === 1 ? '1 changed file' : `${files.length} changed files`}</span>
-            <ul className="files mono">
-              {files.map((file) => (
-                <li key={file.path}>
-                  <span className="code">{file.code.trim() || 'M'}</span> {file.path}
-                </li>
-              ))}
-            </ul>
-          </div>
-          {lane.skipped.length > 0 && (
-            <div className="field">
-              <span>Skipped: a nested worktree or repo is never staged</span>
-              <ul className="files mono faint">
-                {lane.skipped.map((path) => (
-                  <li key={path}>{path}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <label className="check">
-            <input type="checkbox" checked={push} onChange={(event) => setPush(event.target.checked)} />
-            Then push to {props.remote}
-          </label>
-        </div>
-        <div className="modal-foot">
+    <Modal
+      label={`Commit on ${lane.branch}`}
+      size="wide"
+      onClose={props.onClose}
+      onSubmit={submit}
+      foot={
+        <>
           <span className="grow" />
           <button type="button" className="btn" onClick={props.onClose}>
             Cancel
@@ -401,9 +371,38 @@ function CommitSheet(props: {
           <button type="submit" className="btn primary" disabled={busy || message.trim() === '' || files.length === 0}>
             {busy ? <span className="spin" /> : null} {push ? 'Commit and push' : 'Commit'}
           </button>
+        </>
+      }
+    >
+      <label className="field">
+        <span>Message</span>
+        <textarea rows={3} value={message} autoFocus onChange={(event) => setMessage(event.target.value)} />
+      </label>
+      <div className="field">
+        <span>{files.length === 1 ? '1 changed file' : `${files.length} changed files`}</span>
+        <ul className="files mono">
+          {files.map((file) => (
+            <li key={file.path}>
+              <span className="code">{file.code.trim() || 'M'}</span> {file.path}
+            </li>
+          ))}
+        </ul>
+      </div>
+      {lane.skipped.length > 0 && (
+        <div className="field">
+          <span>Skipped: a nested worktree or repo is never staged</span>
+          <ul className="files mono faint">
+            {lane.skipped.map((path) => (
+              <li key={path}>{path}</li>
+            ))}
+          </ul>
         </div>
-      </form>
-    </div>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={push} onChange={(event) => setPush(event.target.checked)} />
+        Then push to {props.remote}
+      </label>
+    </Modal>
   );
 }
 
@@ -415,9 +414,8 @@ const kindNames: Record<StepKind, string> = {
 };
 
 function RulesDialog(props: { project: SnapshotProject; run: Run; onClose(): void }) {
-  const { project, onClose } = props;
+  const { project } = props;
   const [busy, setBusy] = useState(false);
-  useEffect(() => closeOnEscape(onClose), [onClose]);
   const outward = project.askOutward ? 'Asks first (the setting is on)' : 'Runs at once (the setting is off)';
 
   async function toggle(on: boolean) {
@@ -426,38 +424,28 @@ function RulesDialog(props: { project: SnapshotProject; run: Run; onClose(): voi
   }
 
   return (
-    <div className="modal-back" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
-      <div className="modal wide" role="dialog" aria-label="Git rules">
-        <div className="modal-head">
-          <h2>Git rules · {project.name}</h2>
-          <button className="iconbtn" aria-label="Close" onClick={props.onClose}>
-            <Icon name="x" size={14} />
-          </button>
-        </div>
-        <div className="modal-body">
-          <label className="check">
-            <input type="checkbox" checked={project.askOutward} disabled={busy} onChange={(event) => void toggle(event.target.checked)} />
-            Ask before outward steps (push, pull request, merge)
-          </label>
-          <table className="rules">
-            <thead>
-              <tr>
-                <th>Step</th>
-                <th>Rule</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries(gitRules).map(([id, rule]) => (
-                <tr key={id} className={rule.kind}>
-                  <td>{rule.name}</td>
-                  <td>{rule.kind === 'outward' ? outward : kindNames[rule.kind]}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+    <Modal label="Git rules" title={`Git rules · ${project.name}`} size="wide" closeButton onClose={props.onClose}>
+      <label className="check">
+        <input type="checkbox" checked={project.askOutward} disabled={busy} onChange={(event) => void toggle(event.target.checked)} />
+        Ask before outward steps (push, pull request, merge)
+      </label>
+      <table className="rules">
+        <thead>
+          <tr>
+            <th>Step</th>
+            <th>Rule</th>
+          </tr>
+        </thead>
+        <tbody>
+          {Object.entries(gitRules).map(([id, rule]) => (
+            <tr key={id} className={rule.kind}>
+              <td>{rule.name}</td>
+              <td>{rule.kind === 'outward' ? outward : kindNames[rule.kind]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Modal>
   );
 }
 
@@ -468,11 +456,10 @@ function BranchDialog(props: {
   onClose(): void;
   onSubmit(argv: string[]): Promise<void>;
 }) {
-  const { naming, onClose } = props;
+  const { naming } = props;
   const [name, setName] = useState(naming.kind === 'rename' ? naming.branch : '');
   const [from, setFrom] = useState(props.defaultBranch ?? '');
   const [busy, setBusy] = useState(false);
-  useEffect(() => closeOnEscape(onClose), [onClose]);
   const title = naming.kind === 'create' ? 'New branch' : `Rename ${naming.branch}`;
 
   async function submit(event: FormEvent) {
@@ -488,24 +475,12 @@ function BranchDialog(props: {
   }
 
   return (
-    <div className="modal-back" onClick={(event) => event.target === event.currentTarget && props.onClose()}>
-      <form className="modal" role="dialog" aria-label={title} onSubmit={submit}>
-        <div className="modal-head">
-          <h2>{title}</h2>
-        </div>
-        <div className="modal-body">
-          <label className="field">
-            <span>Name</span>
-            <input value={name} autoFocus onChange={(event) => setName(event.target.value)} />
-          </label>
-          {naming.kind === 'create' && (
-            <label className="field">
-              <span>From</span>
-              <input value={from} onChange={(event) => setFrom(event.target.value)} />
-            </label>
-          )}
-        </div>
-        <div className="modal-foot">
+    <Modal
+      label={title}
+      onClose={props.onClose}
+      onSubmit={submit}
+      foot={
+        <>
           <span className="grow" />
           <button type="button" className="btn" onClick={props.onClose}>
             Cancel
@@ -513,8 +488,19 @@ function BranchDialog(props: {
           <button type="submit" className="btn primary" disabled={busy || name.trim() === ''}>
             {naming.kind === 'create' ? 'Create' : 'Rename'}
           </button>
-        </div>
-      </form>
-    </div>
+        </>
+      }
+    >
+      <label className="field">
+        <span>Name</span>
+        <input value={name} autoFocus onChange={(event) => setName(event.target.value)} />
+      </label>
+      {naming.kind === 'create' && (
+        <label className="field">
+          <span>From</span>
+          <input value={from} onChange={(event) => setFrom(event.target.value)} />
+        </label>
+      )}
+    </Modal>
   );
 }

@@ -29,12 +29,17 @@ export function NeedsMeCount(props: { snapshot: Snapshot | null; onOpen(threadId
 export const isMac = navigator.userAgent.includes('Mac');
 const shortcutName = isMac ? 'Cmd+J' : 'Ctrl+J';
 
-export function NeedsMeCards(props: { threadId: number; waits: Wait[]; run(argv: string[]): Promise<CliReply>; onTerminal(): void }) {
-  return props.waits.map((wait) => <Card key={wait.id} wait={wait} threadId={props.threadId} run={props.run} onTerminal={props.onTerminal} />);
+// No `onTerminal`: the cards sit right above the Terminal view, in a Thread with no Prompt box.
+type CardProps = { threadId: number; run(argv: string[]): Promise<CliReply>; onTerminal?(): void };
+const asksInTerminal = 'It asks in the terminal.';
+
+export function NeedsMeCards(props: CardProps & { waits: Wait[] }) {
+  const { waits, ...rest } = props;
+  return waits.map((wait) => <Card key={wait.id} wait={wait} {...rest} />);
 }
 
-function Card(props: { wait: Wait; threadId: number; run(argv: string[]): Promise<CliReply>; onTerminal(): void }) {
-  const { wait, threadId } = props;
+function Card(props: CardProps & { wait: Wait }) {
+  const { wait, threadId, onTerminal } = props;
   const [busy, setBusy] = useState(false);
   const id = String(threadId);
 
@@ -48,8 +53,8 @@ function Card(props: { wait: Wait; threadId: number; run(argv: string[]): Promis
   }
   const answer = (choice: string[]) => runBusy(['thread', 'answer', id, ...choice, '--card', String(wait.id)]);
 
-  const toTerminal = (
-    <button className="btn sm" onClick={props.onTerminal}>
+  const toTerminal = onTerminal && (
+    <button className="btn sm" onClick={onTerminal}>
       Answer in the Terminal view
     </button>
   );
@@ -66,9 +71,11 @@ function Card(props: { wait: Wait; threadId: number; run(argv: string[]): Promis
         {card.text !== '' && <div className="ask-text">{card.text}</div>}
         <div className="ask-foot">
           <span className="hint grow">{card.exited ? 'The Agent stopped.' : 'The Agent waits in its terminal.'}</span>
-          <button className="btn sm" onClick={props.onTerminal}>
-            Open Terminal view
-          </button>
+          {onTerminal && (
+            <button className="btn sm" onClick={onTerminal}>
+              Open Terminal view
+            </button>
+          )}
           <button className="btn sm primary" disabled={busy} onClick={() => void runBusy(['thread', 'resume', id])}>
             Resume
           </button>
@@ -89,7 +96,7 @@ function Card(props: { wait: Wait; threadId: number; run(argv: string[]): Promis
         <div className="ask-foot">
           {wait.held ? (
             <>
-              <span className="hint grow">Or write "No, do this instead" in the Prompt box.</span>
+              {onTerminal && <span className="hint grow">Or write "No, do this instead" in the Prompt box.</span>}
               <button className="btn sm" disabled={busy} onClick={() => void answer(['deny'])}>
                 Deny
               </button>
@@ -99,7 +106,7 @@ function Card(props: { wait: Wait; threadId: number; run(argv: string[]): Promis
             </>
           ) : (
             <>
-              <span className="hint grow">It asks in its terminal now.</span>
+              <span className="hint grow">{asksInTerminal}</span>
               {toTerminal}
             </>
           )}
@@ -115,7 +122,7 @@ function Card(props: { wait: Wait; threadId: number; run(argv: string[]): Promis
         <b>{title}</b>
       </div>
       <div className="ask-foot">
-        <span className="hint grow">It asks in its terminal now.</span>
+        <span className="hint grow">{asksInTerminal}</span>
         {toTerminal}
       </div>
     </div>
