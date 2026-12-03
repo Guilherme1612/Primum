@@ -7,14 +7,17 @@ import { expect, test } from 'vitest';
 import { readRunFile, writeRunFile } from '../src/run-file.ts';
 
 // The server reads the terminal host's run file in a loop while the host writes it at its
-// start; this reader reads far more often than the server does.
+// start; this reader reads far more often than the server does. Its pause is random: on
+// Windows a pause shorter than a timer tick lasts the whole tick, as the writer's pause
+// between two retries does, so a reader with such a fixed pause wakes with each retry and
+// holds the file open for every one of them.
 const reader = `
 const { readRunFile } = await import(process.argv[1]);
 const pause = new Int32Array(new SharedArrayBuffer(4));
 process.stdout.write('reading\\n');
 for (;;) {
   readRunFile(process.argv[2], 'terminal-host.json');
-  Atomics.wait(pause, 0, 0, 1);
+  Atomics.wait(pause, 0, 0, Math.random() * 30);
 }
 `;
 

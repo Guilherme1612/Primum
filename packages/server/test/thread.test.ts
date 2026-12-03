@@ -16,7 +16,8 @@ afterEach(async () => {
 async function project(name = 'app'): Promise<string> {
   await sandbox.startServer();
   const clone = sandbox.clone(name);
-  expect((await sandbox.primum(['project', 'add', clone])).exitCode).toBe(0);
+  const added = await sandbox.primum(['project', 'add', clone]);
+  expect(added.exitCode, added.stderr).toBe(0);
   return realpathSync.native(clone);
 }
 

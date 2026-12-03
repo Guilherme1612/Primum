@@ -33,7 +33,8 @@ async function project(serverEnv: NodeJS.ProcessEnv = {}): Promise<string> {
   await sandbox.startServer(serverEnv);
   const clone = sandbox.clone('app');
   host.useRemote(clone);
-  expect((await sandbox.primum(['project', 'add', clone])).exitCode).toBe(0);
+  const added = await sandbox.primum(['project', 'add', clone]);
+  expect(added.exitCode, added.stderr).toBe(0);
   return realpathSync.native(clone);
 }
 
@@ -322,7 +323,8 @@ describe('primum pr merge', () => {
     );
     expect(existsSync(join(worktree, 'notes.txt'))).toBe(true);
     expect(localBranches(main)).toContain('login-fix');
-    expect((await sandbox.primum(['thread', 'list'])).stdout).toMatch(/^1 +app +fake +running /m);
+    const listed = await sandbox.primum(['thread', 'list']);
+    expect(listed.stdout, listed.stderr).toMatch(/^1 +app +fake +running /m);
   });
 
   test('a merge in the browser is settled by pr status; a local branch with newer commits stays', async () => {
