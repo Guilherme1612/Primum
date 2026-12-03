@@ -45,12 +45,20 @@ type Agents = { busy(): boolean; stopAll(): Promise<unknown> };
 // `idle`: with a protocol change, wait until no Agent works. `stop-agents`: stop them now.
 export type UpdateInstallParams = { when: 'now' | 'idle' | 'stop-agents' };
 
-type Installer = { yml: string; suffix: string; args: readonly string[] };
+type ReleaseFiles = { yml: string; suffix: string };
+type Installer = ReleaseFiles & { args: readonly string[] };
 
-// Per OS: the file that lists the installer with its hash, and how the installer runs with
-// no window and starts Primum when it is done.
+// Per OS: the file a release lists its packages in, with their hashes, and the ending of a
+// package. The release workflow uploads these; scripts/prove-package.ts checks them.
+export const releaseFiles: { win32: ReleaseFiles } & Partial<Record<NodeJS.Platform, ReleaseFiles>> = {
+  win32: { yml: 'latest.yml', suffix: '.exe' },
+  darwin: { yml: 'latest-mac.yml', suffix: '.zip' },
+  linux: { yml: 'latest-linux.yml', suffix: '.AppImage' },
+};
+
+// Per OS: how the installer runs with no window and starts Primum when it is done.
 const installers: Partial<Record<NodeJS.Platform, Installer>> = {
-  win32: { yml: 'latest.yml', suffix: '.exe', args: ['--updated', '/S', '--force-run'] },
+  win32: { ...releaseFiles.win32, args: ['--updated', '/S', '--force-run'] },
 };
 
 const checkEveryMs = 5 * 60_000;

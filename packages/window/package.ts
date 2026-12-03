@@ -66,6 +66,8 @@ const config: Configuration = {
   // A release file name has no space: Primum's update reads only such names.
   artifactName: '${productName}-${version}-${os}-${arch}.${ext}',
   // Only so that latest*.yml is written; the release workflow uploads the files itself.
+  // electron-builder writes the repo only into app-update.yml, which Primum never reads (its
+  // update reads the releases through gh), so the value does not matter.
   publish: { provider: 'github', owner: 'Guilherme1612', repo: 'primum' },
   win: { target: 'nsis' },
   nsis: { oneClick: true, perMachine: false, runAfterFinish: true, artifactName: '${productName}-Setup-${version}.${ext}' },
