@@ -1,20 +1,62 @@
-import { execFile } from 'node:child_process';
+import { dirname } from 'node:path';
 import type { AgentModule } from './agent-module.ts';
-import { agentEnv, commandFor } from './launch.ts';
+import { agentEnv, findProgram } from './launch.ts';
+import type { Deps } from './outcome.ts';
+import { readVersion } from './tool-version.ts';
 
-const versionTimeoutMs = 20_000;
+// What the last version read found for each Agent: why it is too old, or null. The New thread
+// dialog shows an Agent that is too old as an option it cannot pick. `changed` runs when an
+// Agent's answer changes.
+export type AgentVersions = { tooOld(id: string): string | null; set(id: string, tooOld: string | null): void };
 
-// Why Primum does not start this Agent program: older than the module's minimum, or no
-// version Primum can read. Undefined when it may start.
-export async function versionProblem(agent: AgentModule, program: string, bin: string): Promise<string | undefined> {
-  const { version } = agent;
-  if (!version) return undefined;
-  const printed = await printedVersion(program, version.args, agentEnv(agent, bin));
-  const found = printed === undefined ? undefined : /(\d+)\.(\d+)(?:\.(\d+))?/.exec(printed);
-  const needs = `Primum runs ${agent.displayName} ${version.minimum} or newer`;
-  if (!found) return `Primum cannot read the version of ${agent.displayName} (${program}). ${needs}.`;
-  if (compare(parts(found[0]), parts(version.minimum)) >= 0) return undefined;
-  return `${needs}, and this one is ${found[0]}. Update it with \`${version.update}\`, then run this again.`;
+export function openAgentVersions(changed: () => void): AgentVersions {
+  const found = new Map<string, string | null>();
+  return {
+    tooOld: (id) => found.get(id) ?? null,
+    set(id, tooOld) {
+      const before = found.get(id) ?? null;
+      found.set(id, tooOld);
+      if (before !== tooOld) changed();
+    },
+  };
+}
+
+// Reads the Agent's version and records whether it is too old; null when its program is not
+// on the PATH, which is not too old.
+export async function readAgent(
+  deps: Pick<Deps, 'primum' | 'agentVersions'>,
+  agent: AgentModule,
+): Promise<{ version: string | null; tooOld: string | null } | null> {
+  const program = findProgram(agent.command);
+  if (program === undefined) {
+    deps.agentVersions.set(agent.id, null);
+    return null;
+  }
+  const version = await agentVersion(agent, program, dirname(deps.primum));
+  const tooOld = tooOldText(agent, version, program);
+  deps.agentVersions.set(agent.id, tooOld);
+  return { version, tooOld };
+}
+
+// Reads every Agent that has a minimum, so the New thread dialog knows which are too old
+// before the Tool check first opens. An Agent with no minimum is never too old.
+export async function readTooOld(deps: Pick<Deps, 'primum' | 'agentVersions' | 'modules'>): Promise<void> {
+  await Promise.all(deps.modules.filter((agent) => agent.version !== undefined).map((agent) => readAgent(deps, agent)));
+}
+
+// The version the Agent program prints, in the environment its Thread terminal gets.
+export function agentVersion(agent: AgentModule, program: string, bin: string): Promise<string | null> {
+  return readVersion(program, agent.version?.args ?? ['--version'], agentEnv(agent, bin));
+}
+
+// Why this version is too old for Primum, in plain words; null when the module names no
+// minimum or the version meets it.
+function tooOldText(agent: AgentModule, version: string | null, program: string): string | null {
+  if (!agent.version) return null;
+  const needs = `Primum runs ${agent.displayName} ${agent.version.minimum} or newer`;
+  if (version === null) return `Primum cannot read the version of ${agent.displayName} (${program}). ${needs}.`;
+  if (compare(parts(version), parts(agent.version.minimum)) >= 0) return null;
+  return `${needs}, and this one is ${version}. Update it with \`${agent.version.update}\`, then run this again.`;
 }
 
 function parts(version: string): number[] {
@@ -28,18 +70,4 @@ function compare(a: readonly number[], b: readonly number[]): number {
     if (step !== 0) return step;
   }
   return 0;
-}
-
-// What the program prints, in the environment its Thread terminal gets.
-function printedVersion(program: string, args: readonly string[], env: Record<string, string>): Promise<string | undefined> {
-  const command = commandFor(program, args);
-  if ('problem' in command) return Promise.resolve(undefined);
-  return new Promise((resolve) => {
-    execFile(
-      command.file,
-      command.args,
-      { env, timeout: versionTimeoutMs, windowsHide: true, windowsVerbatimArguments: command.verbatim, encoding: 'utf8' },
-      (error, stdout) => resolve(error ? undefined : stdout),
-    );
-  });
 }

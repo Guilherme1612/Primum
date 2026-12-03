@@ -1,5 +1,5 @@
-import { isMergeMethod, mergeMethods, type Check, type CheckState, type GitHostModule, type HostContext, type MergeMethod } from '../../git-host-module.ts';
-import { hostReader, isRecord, type Json } from '../../host-reader.ts';
+import { HostFailure, isMergeMethod, mergeMethods, type Check, type CheckState, type GitHostModule, type HostContext, type MergeMethod } from '../../git-host-module.ts';
+import { errorText, hostReader, isRecord, type Json } from '../../host-reader.ts';
 import type { ReleaseSource } from '../../update.ts';
 
 const { must, drift, parseJson, record, text, list, id } = hostReader('gh', {
@@ -18,6 +18,12 @@ export const github: GitHostModule = {
   id: 'github',
   displayName: 'GitHub',
   cli: 'gh',
+  install: {
+    win32: 'winget install --id GitHub.cli --source winget',
+    darwin: 'brew install gh',
+    linux: { page: 'https://github.com/cli/cli/blob/trunk/docs/install_linux.md' },
+  },
+  signIn: ['auth', 'login'],
   start(find) {
     const program = find(process.platform === 'win32' ? 'gh.exe' : 'gh');
     return program === undefined ? undefined : { program, args: [] };
@@ -29,7 +35,7 @@ export const github: GitHostModule = {
   async check({ run }) {
     const status = await run(['auth', 'status'], [`--hostname=${hostname}`, '--active']);
     if (status.kind === 'missing') return { state: 'missing', hint: 'Primum could not find gh, the GitHub CLI. Install it from https://cli.github.com, then run this again.' };
-    if (status.kind === 'failed') return { state: 'signed-out', hint: 'gh is not signed in to github.com. Run `gh auth login`, then run this again.' };
+    if (status.kind === 'failed') return { state: 'signed-out', hint: signedOutHint(status.stderr) };
     return { state: 'ready' };
   },
   async pullRequest(context, branch) {
@@ -73,7 +79,24 @@ export const githubReleases: ReleaseSource = {
   async download(run, tag, name, folder) {
     await must({ run, repo: releaseRepo }, ['release', 'download'], [tag, '-R', releaseRepo, `--pattern=${name}`, `--dir=${folder}`, '--clobber']);
   },
+  async access(run) {
+    const shown = await run(['repo', 'view'], [releaseRepo, '--json=name']);
+    if (shown.kind === 'missing') throw new HostFailure('Primum could not find gh, the GitHub CLI.');
+    if (shown.kind === 'ok') return { ok: true, note: `Signed in, and this account can read ${releaseRepo}, where Primum's updates come from.` };
+    if (!/Could not resolve to a Repository/i.test(shown.stderr)) return { ok: false, hint: signedOutHint(shown.stderr) };
+    return {
+      ok: false,
+      hint: `gh is signed in, but this account cannot read ${releaseRepo}, where Primum's updates come from. Ask its owner for access, or sign in with another account.`,
+    };
+  },
 };
+
+// gh names `gh auth login` when it has no account or its token is no longer good; any other
+// failure, such as no network or a run past the time limit, shows as gh gave it.
+function signedOutHint(stderr: string): string {
+  if (/gh auth login/.test(stderr)) return 'gh is not signed in to github.com. Run `gh auth login`, then run this again.';
+  return `gh could not check github.com: ${errorText(stderr)}`;
+}
 
 function claims(remoteUrl: string): string | null {
   const scp = /^(?:[^@/:]+@)?github\.com:([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(remoteUrl);

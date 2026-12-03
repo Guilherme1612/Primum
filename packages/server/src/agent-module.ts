@@ -61,12 +61,23 @@ export type Question = {
 // The user's answer. `picks` holds, per question, the indexes of the chosen options.
 export type Answer = { kind: 'allow' } | { kind: 'deny'; message?: string } | { kind: 'choose'; picks: number[][] };
 
+// How to install a tool on each system Primum runs on: a command, which the Tool check shows
+// with a Copy button and never runs, or the page with the steps where no one command does it.
+export type InstallCommands = Readonly<Record<'win32' | 'darwin' | 'linux', string | { page: string }>>;
+
+export function everyOs(command: string): InstallCommands {
+  return { win32: command, darwin: command, linux: command };
+}
+
 export type AgentModule = {
   // The word after `primum thread new --agent`, stored on each Thread.
   id: string;
   displayName: string;
   // A program name that Primum looks up on the PATH, or an absolute path.
   command: string;
+  install: InstallCommands;
+  // What Primum changes on this machine for this Agent, in one sentence for the Tool check.
+  machineChange?: string;
   env?: Readonly<Record<string, string>>;
   // Variables an Agent sets for the programs it runs. When Primum itself starts from
   // inside such an Agent (`marker` is set), they would leak into every Thread, so

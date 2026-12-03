@@ -11,7 +11,8 @@ export type Events = {
 // A client's fetch gives up on a body that stays silent for 300 s.
 const keepAliveMs = 15_000;
 
-export function openEvents(read: () => Snapshot): Events {
+// `attached` runs after a client got its first snapshot.
+export function openEvents(read: () => Snapshot, attached: () => void = () => {}): Events {
   const clients = new Set<ServerResponse>();
   let published = JSON.stringify(read());
 
@@ -29,6 +30,7 @@ export function openEvents(read: () => Snapshot): Events {
       clients.add(response);
       response.on('close', () => clients.delete(response));
       response.write(event(JSON.stringify(read())));
+      attached();
     },
     publish() {
       const data = JSON.stringify(read());

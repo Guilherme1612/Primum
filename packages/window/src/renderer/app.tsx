@@ -17,10 +17,12 @@ import { Sidebar } from './sidebar.tsx';
 import { confirmed, StepDialog } from './step-dialog.tsx';
 import { ThreadMenu, type ThreadMenuAt } from './thread-menu.tsx';
 import { ThreadPane } from './thread-pane.tsx';
+import { ToolCheckPage } from './tool-check.tsx';
 import { UpdateCard } from './update-card.tsx';
 
 type Menu = { project: SnapshotProject; left: number; top: number };
 type Asking = { argv: string[]; confirm: Confirm };
+type Page = 'git' | 'files' | 'tools';
 type Renaming = { kind: 'project'; name: string } | { kind: 'thread'; id: number; title: string };
 
 export function App() {
@@ -33,7 +35,7 @@ export function App() {
   const [adding, setAdding] = useState(false);
   const [openThreadId, setOpenThreadId] = useState<number | null>(null);
   const [newThreadIn, setNewThreadIn] = useState<SnapshotProject | null>(null);
-  const [page, setPage] = useState<'git' | 'files' | null>(null);
+  const [page, setPage] = useState<Page | null>(null);
   // The Files page stays mounted once it opened, so unsaved text survives a page switch.
   const [filesKept, setFilesKept] = useState(false);
   const [removing, setRemoving] = useState<Asking | null>(null);
@@ -41,7 +43,15 @@ export function App() {
   const [palette, setPalette] = useState(false);
   const [diagnostics, setDiagnostics] = useState(false);
 
-  useEffect(() => window.primum.onSnapshot(setSnapshot), []);
+  // The server marks only the first snapshot of the first launch, which opens the Tool check.
+  useEffect(
+    () =>
+      window.primum.onSnapshot((next) => {
+        setSnapshot(next);
+        if (next.firstLaunch) setPage('tools');
+      }),
+    [],
+  );
   // The sidebar shows from the first snapshot on; the window logs its start-up time once.
   const hasSnapshot = snapshot !== null;
   useEffect(() => {
@@ -84,7 +94,7 @@ export function App() {
     setOpenThreadId(id);
   }
 
-  function openPage(next: 'git' | 'files' | null) {
+  function openPage(next: Page | null) {
     if (next === 'files') setFilesKept(true);
     setPage(next);
   }
@@ -124,6 +134,7 @@ export function App() {
   const actions: PaletteAction[] = [
     { label: 'Git page', hint: 'Branches, commits and pull requests of a Project', act: () => openPage('git') },
     { label: 'Files page', hint: 'Browse and edit the files of a Thread worktree', act: () => openPage('files') },
+    { label: 'Tool check', hint: 'The tools Primum needs, and how to fix one that is not ready', act: () => openPage('tools') },
     { label: 'Add project…', hint: 'Pick a folder that is a clone', act: () => void addProject() },
     ...(newThreadProject ? [{ label: 'New thread…', hint: `Start a Thread in ${newThreadProject.name}`, act: () => setNewThreadIn(newThreadProject) }] : []),
     { label: 'Save diagnostics…', hint: 'A zip of the logs and versions in Downloads; Primum sends nothing', act: () => setDiagnostics(true) },
@@ -169,6 +180,8 @@ export function App() {
         {filesKept && <FilesPage projects={projects} threads={threads} openThreadId={openThreadId} shown={page === 'files'} />}
         {page === 'files' ? null : page === 'git' ? (
           <GitPage projects={projects} threads={threads} run={run} />
+        ) : page === 'tools' ? (
+          <ToolCheckPage run={run} />
         ) : openThread?.state === 'archived' ? (
           <ArchivedPane key={openThread.id} thread={openThread} agent={snapshot?.agents.find((agent) => agent.id === openThread.agent)} />
         ) : openThread ? (
@@ -406,7 +419,8 @@ function NewThreadDialog(props: {
   onStart(argv: string[]): Promise<CliReply>;
 }) {
   const [title, setTitle] = useState('');
-  const [agent, setAgent] = useState(props.agents[0]?.id ?? '');
+  const [agent, setAgent] = useState(props.agents.find((one) => one.tooOld === null)?.id ?? '');
+  const tooOld = props.agents.filter((one) => one.tooOld !== null);
   const [base, setBase] = useState(props.project.defaultBranch ?? '');
   const [branch, setBranch] = useState('');
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -449,12 +463,17 @@ function NewThreadDialog(props: {
         <span>Agent</span>
         <select value={agent} onChange={(event) => setAgent(event.target.value)}>
           {props.agents.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.displayName}
+            <option key={option.id} value={option.id} disabled={option.tooOld !== null}>
+              {option.tooOld === null ? option.displayName : `${option.displayName} (too old)`}
             </option>
           ))}
         </select>
       </label>
+      {tooOld.map((one) => (
+        <p key={one.id} className="faint">
+          {one.tooOld}
+        </p>
+      ))}
       <label className="field">
         <span>Base branch</span>
         <input value={base} onChange={(event) => setBase(event.target.value)} />

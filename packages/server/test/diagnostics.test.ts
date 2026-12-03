@@ -185,7 +185,7 @@ describe('primum diagnostics save', () => {
     const everything = Buffer.concat([...bundle.values()]).toString('utf8');
     for (const content of [tokenOf('run.json'), tokenOf('terminal-host.json'), 'fake agent', 'tick 1', 'dump bytes']) expect(everything).not.toContain(content);
     const versions = JSON.parse(bundle.get('versions.json')?.toString('utf8') ?? '{}') as Record<string, unknown>;
-    expect(versions).toMatchObject({ primum: '0.1.0', primumProgram: 'primum 0.1.0', node: process.versions.node, git: expect.stringMatching(/^git version /) });
+    expect(versions).toMatchObject({ primum: '0.1.0', primumProgram: '0.1.0', node: process.versions.node, git: expect.stringMatching(/^\d+\.\d+/) });
     expect(versions['os']).toEqual(expect.any(String));
     expect(Object.keys(versions['agents'] as object)).toEqual(expect.arrayContaining(['fake', 'fake-chat']));
     expect(Object.keys(versions['gitHosts'] as object)).toEqual(gitHostModules().map((module) => module.id));

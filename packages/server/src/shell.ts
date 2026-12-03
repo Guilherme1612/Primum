@@ -1,9 +1,8 @@
-import { rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { shellSpec } from './launch.ts';
 import type { Deps, Outcome } from './outcome.ts';
 import { isFolder } from './project.ts';
-import { savedOutputPath } from './saved-output.ts';
+import { discardSavedOutput } from './saved-output.ts';
 import type { Store, Thread } from './store.ts';
 import type { TerminalHost } from './terminal-host.ts';
 import { shellIdOfThread, threadIdOfShell } from './terminal-protocol.ts';
@@ -41,9 +40,7 @@ export function openShells({ host, store, home }: { host: TerminalHost; store: S
       await host.forget(id);
       open.delete(threadId);
       // A shell that stands in the folder would hold it. Its output is not kept.
-      const saved = savedOutputPath(home, id);
-      rmSync(saved, { force: true });
-      rmSync(`${saved}.tmp`, { force: true });
+      discardSavedOutput(home, id);
     },
     recover(running) {
       open.clear();

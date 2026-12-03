@@ -7,6 +7,7 @@ import type { Shells } from './shell.ts';
 import type { Store } from './store.ts';
 import type { TerminalHost } from './terminal-host.ts';
 import type { StatusBoard } from './thread-status.ts';
+import type { AgentVersions } from './agent-version.ts';
 import type { Updates } from './update.ts';
 
 // `undo`: the local step that `primum undo <undo>` takes back. `confirm`: the step asks
@@ -47,4 +48,5 @@ export type Deps = {
   settings: SettingsFile;
   shells: Shells;
   updates: Updates;
+  agentVersions: AgentVersions;
 };

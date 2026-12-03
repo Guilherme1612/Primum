@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { AgentLaunch, AgentModule, AgentNotice } from './agent-module.ts';
-import { versionProblem } from './agent-version.ts';
+import { readAgent } from './agent-version.ts';
 import { checkBranchName, commitOf, firstErrorLine, gitIn, type Git } from './git.ts';
 import { findProgram, forThread, terminalSpec } from './launch.ts';
 import { refuse, Stop, type Call, type Deps, type Outcome, type Parsed } from './outcome.ts';
@@ -342,12 +342,14 @@ function findModule(modules: readonly AgentModule[], id: string): AgentModule {
   return modules.find((module) => module.id === id) ?? refuse(`There is no Agent ${id}. Pick one of: ${modules.map((module) => module.id).join(', ')}.`);
 }
 
-// The Agent's program, when it is on the PATH and new enough.
-async function programOf(agent: AgentModule, { primum }: Deps): Promise<string> {
+// The Agent's program, when it is on the PATH and new enough. The version read also tells the
+// New thread dialog, so an Agent the user updated is offered again.
+async function programOf(agent: AgentModule, deps: Deps): Promise<string> {
   const program =
     findProgram(agent.command) ??
     refuse(`Primum cannot find ${agent.displayName}: there is no ${agent.command} on the PATH. Install it, then run this again.`);
-  const tooOld = await versionProblem(agent, program, dirname(primum));
+  if (!agent.version) return program;
+  const tooOld = (await readAgent(deps, agent))?.tooOld;
   if (tooOld) refuse(tooOld);
   return program;
 }

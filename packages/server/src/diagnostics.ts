@@ -1,13 +1,15 @@
-import { execFile } from 'node:child_process';
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { arch, homedir, release, type as osType, version as osVersion } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import type { AgentModule } from './agent-module.ts';
+import { agentVersion } from './agent-version.ts';
 import type { GitHostModule } from './git-host-module.ts';
 import type { Answer } from './http.ts';
 import { findProgram } from './launch.ts';
 import { crashFolder, logDay, logFolder, scrub, type LogEvent } from './log.ts';
 import type { Deps, Outcome, Parsed } from './outcome.ts';
 import { testKnob } from './test-knobs.ts';
+import { hostVersion, readVersion } from './tool-version.ts';
 import { primumVersion } from './version.ts';
 import { zip, type ZipEntry } from './zip.ts';
 
@@ -17,7 +19,6 @@ const keepBytes = 200 * 1024 * 1024;
 const keepDumps = 5;
 const bundleDays = 3;
 const summaryDays = 7;
-const versionTimeoutMs = 10_000;
 
 const logName = /^(?:server|terminal-host|window|primum)-(\d{4}-\d{2}-\d{2})\.jsonl$/;
 
@@ -165,12 +166,13 @@ function stamp(at: Date): string {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}-${two(at.getHours())}${two(at.getMinutes())}${two(at.getSeconds())}`;
 }
 
+// The same version reads as the Tool check, so both show the same number.
 async function versions({ primum, modules, hosts }: Deps): Promise<Record<string, unknown>> {
   const [program, git, agents, gitHosts] = await Promise.all([
-    toolVersion(primum),
-    toolVersion('git'),
-    Promise.all(modules.map(async (module) => [module.id, await toolVersion(module.command, module.env)] as const)),
-    Promise.all(hosts.map(async (module) => [module.id, await hostVersion(module)] as const)),
+    programVersion(primum),
+    programVersion('git'),
+    Promise.all(modules.map(async (module) => [module.id, await agentLine(module, dirname(primum))] as const)),
+    Promise.all(hosts.map(async (module) => [module.id, await hostLine(module)] as const)),
   ]);
   return {
     primum: primumVersion() ?? 'unknown',
@@ -184,26 +186,19 @@ async function versions({ primum, modules, hosts }: Deps): Promise<Record<string
   };
 }
 
-function toolVersion(command: string, env: Readonly<Record<string, string>> = {}): Promise<string> {
+async function programVersion(command: string): Promise<string> {
   const program = findProgram(command);
-  if (program === undefined) return Promise.resolve('not found');
-  if (/\.(cmd|bat)$/i.test(program)) return Promise.resolve('a batch file; not run');
-  return firstLine(program, ['--version'], env);
+  return program === undefined ? 'not found' : ((await readVersion(program, ['--version'], process.env)) ?? 'no answer');
 }
 
-function hostVersion(module: GitHostModule): Promise<string> {
+async function agentLine(module: AgentModule, bin: string): Promise<string> {
+  const program = findProgram(module.command);
+  return program === undefined ? 'not found' : ((await agentVersion(module, program, bin)) ?? 'no answer');
+}
+
+async function hostLine(module: GitHostModule): Promise<string> {
   const start = module.start(findProgram);
-  return start === undefined ? Promise.resolve('not found') : firstLine(start.program, [...start.args, ...module.versionArgs], module.env);
-}
-
-// The first line the program prints, with no shell.
-function firstLine(program: string, args: readonly string[], env: Readonly<Record<string, string>>): Promise<string> {
-  return new Promise((resolve) => {
-    execFile(program, args, { env: { ...process.env, ...env }, timeout: versionTimeoutMs, windowsHide: true, encoding: 'utf8' }, (error, stdout) => {
-      const line = stdout.split(/\r?\n/).map((text) => text.trim()).find((text) => text !== '');
-      resolve(error || line === undefined ? 'no answer' : scrub(line, 200));
-    });
-  });
+  return start === undefined ? 'not found' : ((await hostVersion(module, start)) ?? 'no answer');
 }
 
 // A line of an older Primum can lack a field its event has now; the summary skips what it

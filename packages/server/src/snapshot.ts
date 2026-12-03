@@ -14,6 +14,9 @@ export type Snapshot = {
   waits: Wait[];
   // A newer Primum release; null when there is none.
   update: UpdateOffer | null;
+  // True when this server is the first one in this Primum folder: the window then opens the
+  // Tool check once.
+  firstLaunch: boolean;
 };
 
 // In project bar order: the pinned Projects first.
@@ -32,10 +35,13 @@ export type SnapshotThread = Pick<
 > & { chatVersion: number; shell: boolean; hooks: boolean };
 
 // The Agents a New thread dialog offers. `chat`: its Threads open in the Chat view.
-export type SnapshotAgent = Pick<AgentModule, 'id' | 'displayName'> & { chat: boolean; hookHint: string | null };
+// `tooOld`: why this Agent's program is older than Primum runs, once a Tool check read found
+// so; the New thread dialog then leaves it out.
+export type SnapshotAgent = Pick<AgentModule, 'id' | 'displayName'> & { chat: boolean; hookHint: string | null; tooOld: string | null };
 
 export function snapshot(
-  { store, modules, settings, statuses, shells, updates }: Pick<Deps, 'store' | 'modules' | 'settings' | 'statuses' | 'shells' | 'updates'>,
+  { store, modules, settings, statuses, shells, updates, agentVersions }: Pick<Deps, 'store' | 'modules' | 'settings' | 'statuses' | 'shells' | 'updates' | 'agentVersions'>,
+  { firstLaunch }: { firstLaunch: boolean },
 ): Snapshot {
   const versions = store.chatVersions();
   return {
@@ -46,9 +52,12 @@ export function snapshot(
       id, projectId, agent, title, branch, baseBranch, state, status, pinned, readerDrift, createdAt, archivedAt,
       chatVersion: versions.get(id) ?? 0, shell: shells.has(id), hooks: statuses.heardHooks(id),
     })),
-    agents: modules.map(({ id, displayName, reader, hookHint }) => ({ id, displayName, chat: reader !== undefined, hookHint: hookHint ?? null })),
+    agents: modules.map(({ id, displayName, reader, hookHint }) => ({
+      id, displayName, chat: reader !== undefined, hookHint: hookHint ?? null, tooOld: agentVersions.tooOld(id),
+    })),
     promptBox: settings.current().promptBox,
     waits: statuses.waits(),
     update: updates.offer(),
+    firstLaunch,
   };
 }

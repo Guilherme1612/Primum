@@ -26,6 +26,12 @@ export const azureDevOps: GitHostModule = {
   id: 'azure-devops',
   displayName: 'Azure DevOps',
   cli: 'az',
+  install: {
+    win32: 'winget install --exact --id Microsoft.AzureCLI',
+    darwin: 'brew update && brew install azure-cli',
+    linux: "curl -fsSL 'https://azurecliprod.blob.core.windows.net/$root/deb_install.sh' | sudo bash",
+  },
+  signIn: ['login'],
   // On Windows `az` is only `az.cmd`, which needs a shell; it runs the Python beside its folder.
   // `-X utf8` keeps the text that is not ASCII, which `-I` would read and print as cp1252.
   start(find) {
@@ -56,7 +62,11 @@ export const azureDevOps: GitHostModule = {
       return { state: 'missing', hint: 'Primum could not find az, the Azure CLI. Install it from https://learn.microsoft.com/cli/azure/install-azure-cli, then run this again.' };
     }
     if (extension.kind === 'failed') {
-      return { state: 'missing', hint: 'The Azure CLI has no azure-devops extension. Run `az extension add --name azure-devops`, then run this again.' };
+      return {
+        state: 'missing',
+        hint: 'The Azure CLI has no azure-devops extension. Run `az extension add --name azure-devops`, then run this again.',
+        command: 'az extension add --name azure-devops',
+      };
     }
     const repo = repoOf(context);
     const shown = await context.run(['repos', 'show'], [...orgArgs(repo), option('project', repo.project), option('repository', repo.name)]);

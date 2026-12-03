@@ -7,7 +7,24 @@ import { fakeCallsFile, readFakeState, writeFakeState, type FakePullRequest, typ
 const [folder = '', ...args] = process.argv.slice(2);
 appendFileSync(join(folder, fakeCallsFile), `${JSON.stringify(args)}\n`);
 let state = readFakeState(folder);
-process.exitCode = answer();
+if (args[0] === 'auth' && args[1] === 'login') signIn();
+else process.exitCode = answer();
+
+// The sign-in the Tool check opens in a terminal: it must run with prompts on, and it waits
+// for a key as the real one does.
+function signIn(): void {
+  process.stdout.write('fake gh: auth login\n');
+  if (process.env['GH_PROMPT_DISABLED'] === '1') {
+    process.exitCode = fail('fake gh: auth login cannot ask with GH_PROMPT_DISABLED set.');
+    return;
+  }
+  process.stdout.write('fake gh: press Enter to sign in\n');
+  process.stdin.once('data', () => {
+    save({ ...state, signedIn: true });
+    process.stdout.write('fake gh: signed in\n');
+    process.exit(0);
+  });
+}
 
 function answer(): number {
   if (process.env['GH_PROMPT_DISABLED'] !== '1') return fail('fake gh: GH_PROMPT_DISABLED is not set, so the real gh could prompt.');

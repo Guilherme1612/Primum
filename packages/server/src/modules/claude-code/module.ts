@@ -37,6 +37,12 @@ export const claudeCode: AgentModule = {
   id: 'claude',
   displayName: 'Claude Code',
   command: 'claude',
+  install: {
+    win32: 'irm https://claude.ai/install.ps1 | iex',
+    darwin: 'curl -fsSL https://claude.ai/install.sh | bash',
+    linux: 'curl -fsSL https://claude.ai/install.sh | bash',
+  },
+  machineChange: 'Claude Code: Primum passes its hooks and its note with each launch and writes no Claude Code file.',
   nestedEnv: { marker: 'CLAUDECODE', remove: ['CLAUDECODE', 'CLAUDE_CODE_*', 'CLAUDE_PID', 'CLAUDE_EFFORT', 'AI_AGENT'] },
   launchFiles: ({ primum }) => ({ 'settings.json': hookSettings(primum) }),
   startArgs: (launch) => [...primumArgs(launch), '--session-id', launch.sessionId],

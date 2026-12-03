@@ -72,18 +72,50 @@ export function threadIdOfShell(id: string): number | undefined {
   return match ? Number(match[1]) : undefined;
 }
 
-// Which terminal of a Thread: the one its Agent runs in, or its Thread shell.
-export const terminalKinds = ['agent', 'shell'] as const;
-export type TerminalKind = (typeof terminalKinds)[number];
-
-// The server route the window reads one terminal of a Thread from; `/input` and `/resize`
-// follow it.
-export function terminalRoute(threadId: number, kind: TerminalKind): string {
-  return `/threads/${threadId}/${kind === 'agent' ? 'terminal' : 'shell'}`;
+// The terminal of a sign-in: a git host CLI's own login, which the Tool check opens.
+export function signInIdOf(tool: string): string {
+  return `sign-in-${tool}`;
 }
 
-export function terminalIdOf(kind: TerminalKind, threadId: number): string {
-  return kind === 'agent' ? terminalIdOfThread(threadId) : shellIdOfThread(threadId);
+// A tool of the Tool check by its id: a git host module's CLI name.
+const toolId = '[a-z0-9-]{1,40}';
+export const toolIdPattern = new RegExp(`^${toolId}$`);
+
+// A terminal the window shows: the one a Thread's Agent runs in, its Thread shell, or the
+// sign-in terminal of a tool.
+export type TerminalRef = { kind: 'agent' | 'shell'; threadId: number } | { kind: 'sign-in'; tool: string };
+
+// The server route the window reads one terminal from; `/input` and `/resize` follow it.
+export function terminalRoute(ref: TerminalRef): string {
+  if (ref.kind === 'sign-in') return `/tools/${ref.tool}/sign-in`;
+  return `/threads/${ref.threadId}/${ref.kind === 'agent' ? 'terminal' : 'shell'}`;
+}
+
+const routePattern = new RegExp(`^(?:/threads/([1-9][0-9]{0,15})/(terminal|shell)|/tools/(${toolId})/sign-in)(/input|/resize)?$`);
+
+// The terminal behind a path the server gets: a route that `terminalRoute` gives, and what
+// to do with it. Undefined for any other path.
+export function parseTerminalPath(path: string): { ref: TerminalRef; action: 'stream' | 'input' | 'resize' } | undefined {
+  const match = routePattern.exec(path);
+  if (!match) return undefined;
+  const action = match[4] === '/input' ? 'input' : match[4] === '/resize' ? 'resize' : 'stream';
+  if (match[3] !== undefined) return { ref: { kind: 'sign-in', tool: match[3] }, action };
+  return { ref: { kind: match[2] === 'terminal' ? 'agent' : 'shell', threadId: Number(match[1]) }, action };
+}
+
+export function terminalIdOf(ref: TerminalRef): string {
+  if (ref.kind === 'sign-in') return signInIdOf(ref.tool);
+  return ref.kind === 'agent' ? terminalIdOfThread(ref.threadId) : shellIdOfThread(ref.threadId);
+}
+
+// A TerminalRef from outside, as the window's main process gets it from the page. A Thread id
+// past 2^31 is no Thread the store holds.
+export function parseTerminalRef(value: unknown): TerminalRef | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { kind, threadId, tool } = value as Record<string, unknown>;
+  if (kind === 'sign-in') return typeof tool === 'string' && toolIdPattern.test(tool) ? { kind, tool } : undefined;
+  if (kind !== 'agent' && kind !== 'shell') return undefined;
+  return Number.isInteger(threadId) && (threadId as number) > 0 && (threadId as number) < 2 ** 31 ? { kind, threadId: threadId as number } : undefined;
 }
 
 export function parseTerminalSpec(value: unknown): TerminalSpec | undefined {

@@ -387,7 +387,7 @@ describe('primum help', () => {
       'stop --all', 'shell open', 'branch create', 'branch rename', 'branch delete',
       'commit', 'push', 'rebase', 'merge-base', 'revert', 'discard', 'undo',
       'pr create', 'pr status', 'pr merge', 'settings set',
-      'project list', 'thread list', 'diagnostics save', 'diagnostics summary', 'update install', 'help',
+      'project list', 'thread list', 'diagnostics save', 'diagnostics summary', 'update install', 'sign-in', 'path add', 'help',
     ];
     const listed = help.stdout
       .split('\n')

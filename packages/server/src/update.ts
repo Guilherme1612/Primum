@@ -23,6 +23,10 @@ export type ReleaseSource = {
   read(run: HostRun, tag: string | null): Promise<HostRelease>;
   // Puts the file `name` of the release in `folder`, over a file of that name.
   download(run: HostRun, tag: string, name: string, folder: string): Promise<void>;
+  // Whether the signed-in account can read the release repo, for the Tool check. `note` and
+  // `hint` are plain words; the hint says how to get access. It throws only when the CLI fails
+  // in a way it does not know.
+  access(run: HostRun): Promise<{ ok: true; note: string } | { ok: false; hint: string }>;
 };
 
 export type ReleaseHost = { module: GitHostModule; source: ReleaseSource };

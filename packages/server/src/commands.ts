@@ -23,6 +23,7 @@ import { parseProjectRemove, projectRemove } from './project-remove.ts';
 import { parsePrCreate, parsePrMerge, prCreate, prMerge, prStatus } from './pull-request.ts';
 import { diagnosticsSave, diagnosticsSummary, parseDiagnosticsSave } from './diagnostics.ts';
 import { parseUpdateInstall, updateInstall } from './update.ts';
+import { parseSignIn, pathAdd, signIn } from './tool-fix.ts';
 
 type Invoke = (args: readonly string[], call: Call, deps: Deps) => Promise<Outcome>;
 
@@ -393,6 +394,23 @@ export const commandTable: readonly Entry[] = [
     reach: 'user',
     examples: ['primum update install', 'primum update install --when-idle', 'primum update install --stop-agents'],
     invoke: built(parseUpdateInstall, updateInstall),
+  },
+  {
+    words: ['sign-in'],
+    usage: 'primum sign-in <tool>',
+    summary: "Open a git host CLI's own sign-in in a terminal, which the Tool check shows. A sign-in that runs already starts again.",
+    kind: 'command',
+    reach: 'user',
+    invoke: built(parseSignIn, signIn),
+  },
+  {
+    words: ['path', 'add'],
+    usage: 'primum path add',
+    summary: "Add the folder of the primum program to your PATH (Windows only), so a terminal you open later finds primum.",
+    kind: 'command',
+    reach: 'user',
+    examples: ['primum path add'],
+    invoke: built(parseNoArgs, pathAdd),
   },
   {
     words: ['help'],

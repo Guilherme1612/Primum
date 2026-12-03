@@ -1,10 +1,15 @@
 import { HostFailure, type HostContext } from './git-host-module.ts';
-import { maskUrlCredentials } from './log.ts';
+import { maskUrlCredentials, scrub } from './log.ts';
 
 export type Json = Record<string, unknown>;
 
 export function isRecord(value: unknown): value is Json {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// A CLI's error text for a message to the user: on one line, with URL passwords and tokens masked.
+export function errorText(stderr: string): string {
+  return scrub(stderr.replace(/\s+/g, ' ').trim(), 300) || 'it printed no reason';
 }
 
 // How a Git host module runs its CLI and reads the JSON it prints. `missing` and `drift` are

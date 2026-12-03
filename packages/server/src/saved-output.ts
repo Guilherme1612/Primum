@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { outputLineLimit } from './terminal-protocol.ts';
 
@@ -8,6 +8,13 @@ export function outputFolder(home: string): string {
 
 export function savedOutputPath(home: string, terminalId: string): string {
   return join(outputFolder(home), `${terminalId}.log`);
+}
+
+// Deletes a terminal's saved output, so the next run with this id starts on a fresh screen.
+export function discardSavedOutput(home: string, terminalId: string): void {
+  const saved = savedOutputPath(home, terminalId);
+  rmSync(saved, { force: true });
+  rmSync(`${saved}.tmp`, { force: true });
 }
 
 export function readSavedOutput(path: string): string {

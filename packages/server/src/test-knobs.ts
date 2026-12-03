@@ -4,7 +4,7 @@ declare global {
   var PRIMUM_RELEASE: true | undefined;
 }
 
-export type TestKnob = 'HOLD_MS' | 'SAMPLE_MS' | 'UPDATE_MS' | 'UPDATE_WAIT_MS' | 'VERSION' | 'DOWNLOADS' | 'INSTALLER';
+export type TestKnob = 'HOLD_MS' | 'SAMPLE_MS' | 'UPDATE_MS' | 'UPDATE_WAIT_MS' | 'VERSION' | 'DOWNLOADS' | 'INSTALLER' | 'USER_PATH_KEY';
 
 // True in a test server: PRIMUM_TEST_MODULES=1, and never in a release. It turns the knobs on
 // and registers the stand-in Agents.

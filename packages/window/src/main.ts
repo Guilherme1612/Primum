@@ -1,4 +1,4 @@
-import { app, BrowserWindow, crashReporter, dialog, ipcMain, Menu, Notification, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, Notification, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { mkdirSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +12,8 @@ import { logProcess } from '@primum/server/process-watch';
 import { bundled, bundleVariable } from '@primum/server/programs';
 import { parsePullRequestView } from '@primum/server/pull-request-view';
 import type { Snapshot } from '@primum/server/snapshot';
-import { terminalKinds, terminalRoute, type TerminalKind } from '@primum/server/terminal-protocol';
+import { parseTerminalRef, terminalRoute } from '@primum/server/terminal-protocol';
+import { parseToolCheck } from '@primum/server/tool-check-view';
 import { appId, channels } from './api.ts';
 import { followServer } from './server-link.ts';
 
@@ -187,6 +188,15 @@ app.whenReady().then(() => {
     if (!fromPage(event)) return refused;
     return read('/commands', parseCommandList);
   });
+  ipcMain.handle(channels.toolCheck, (event) => {
+    if (!fromPage(event)) return refused;
+    return read('/tools', parseToolCheck);
+  });
+  ipcMain.handle(channels.copy, (event, text: unknown) => {
+    if (!fromPage(event) || typeof text !== 'string' || text.length > 4096) return false;
+    clipboard.writeText(text);
+    return true;
+  });
   let shownLogged = false;
   ipcMain.on(channels.shown, (event) => {
     if (!fromPage(event) || shownLogged) return;
@@ -216,13 +226,14 @@ app.whenReady().then(() => {
   });
 
   const terminals = new Map<number, AbortController>();
-  ipcMain.on(channels.terminalOpen, (event, subscription: unknown, threadId: unknown, kind: unknown) => {
-    if (!fromPage(event) || !isCount(subscription) || !isCount(threadId) || !isKind(kind)) return;
+  ipcMain.on(channels.terminalOpen, (event, subscription: unknown, value: unknown) => {
+    const ref = parseTerminalRef(value);
+    if (!fromPage(event) || !isCount(subscription) || !ref) return;
     const abort = new AbortController();
     terminals.set(subscription, abort);
     const sender = event.sender;
     server.followTerminal(
-      terminalRoute(threadId, kind),
+      terminalRoute(ref),
       (terminalEvent) => {
         if (!sender.isDestroyed()) sender.send(channels.terminalEvent, subscription, terminalEvent);
       },
@@ -235,13 +246,15 @@ app.whenReady().then(() => {
     terminals.get(subscription)?.abort();
     terminals.delete(subscription);
   });
-  ipcMain.on(channels.terminalInput, (event, threadId: unknown, kind: unknown, data: unknown) => {
-    if (!fromPage(event) || !isCount(threadId) || !isKind(kind) || typeof data !== 'string' || data.length > 65_536) return;
-    server.post(`${terminalRoute(threadId, kind)}/input`, { data });
+  ipcMain.on(channels.terminalInput, (event, value: unknown, data: unknown) => {
+    const ref = parseTerminalRef(value);
+    if (!fromPage(event) || !ref || typeof data !== 'string' || data.length > 65_536) return;
+    server.post(`${terminalRoute(ref)}/input`, { data });
   });
-  ipcMain.on(channels.terminalResize, (event, threadId: unknown, kind: unknown, cols: unknown, rows: unknown) => {
-    if (!fromPage(event) || !isCount(threadId) || !isKind(kind) || !isCount(cols) || !isCount(rows)) return;
-    server.post(`${terminalRoute(threadId, kind)}/resize`, { cols, rows });
+  ipcMain.on(channels.terminalResize, (event, value: unknown, cols: unknown, rows: unknown) => {
+    const ref = parseTerminalRef(value);
+    if (!fromPage(event) || !ref || !isCount(cols) || !isCount(rows)) return;
+    server.post(`${terminalRoute(ref)}/resize`, { cols, rows });
   });
 
   window = new BrowserWindow({
@@ -272,10 +285,6 @@ app.on('window-all-closed', () => app.quit());
 
 function isCount(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) > 0 && (value as number) < 2 ** 31;
-}
-
-function isKind(value: unknown): value is TerminalKind {
-  return terminalKinds.some((kind) => kind === value);
 }
 
 function savedPath(body: unknown): { path: string } | undefined {

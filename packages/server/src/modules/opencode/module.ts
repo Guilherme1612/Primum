@@ -1,4 +1,4 @@
-import type { AgentModule } from '../../agent-module.ts';
+import { everyOs, type AgentModule } from '../../agent-module.ts';
 import { command, minimumVersion, resumeArgs, sessionPattern, updateCommand, versionArgs } from './facts.ts';
 import { addNoteLine } from './note.ts';
 import { watchOpenCode } from './watch.ts';
@@ -11,6 +11,9 @@ export const openCode: AgentModule = {
   id: 'opencode',
   displayName: 'OpenCode',
   command,
+  install: everyOs(updateCommand),
+  machineChange:
+    'OpenCode: before the first OpenCode Thread, Primum adds one instructions line to your OpenCode config that points to its note in the Primum folder; take the line out to turn it off.',
   startArgs: () => [],
   resumeArgs: ({ sessionId }) => (sessionPattern.test(sessionId) ? resumeArgs(sessionId) : []),
   version: { args: versionArgs, minimum: minimumVersion, update: updateCommand },

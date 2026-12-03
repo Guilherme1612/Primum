@@ -5,7 +5,8 @@ import type { Confirm } from '@primum/server/git-rules';
 import type { GitView } from '@primum/server/git-view';
 import type { PullRequestView } from '@primum/server/pull-request-view';
 import type { Snapshot } from '@primum/server/snapshot';
-import type { TerminalKind } from '@primum/server/terminal-protocol';
+import type { TerminalRef } from '@primum/server/terminal-protocol';
+import type { ToolCheck } from '@primum/server/tool-check-view';
 
 // The id of the installed app: its installer gives it to the Start menu shortcut.
 export const appId = 'app.primum';
@@ -31,14 +32,18 @@ export type PrimumApi = {
   onSnapshot(callback: (snapshot: Snapshot) => void): () => void;
   // Opens the folder dialog; null when the user cancels.
   pickFolder(): Promise<string | null>;
-  // Follows one terminal of a Thread, its Agent's or its Thread shell, until the returned
-  // function is called.
-  openTerminal(threadId: number, kind: TerminalKind, callback: (event: TerminalEvent) => void): () => void;
-  // Keys and size from a Terminal view or a Thread shell. They are not Commands.
-  terminalInput(threadId: number, kind: TerminalKind, data: string): void;
-  terminalResize(threadId: number, kind: TerminalKind, cols: number, rows: number): void;
+  // Follows one terminal (a Thread's Agent, its Thread shell, or a sign-in) until the
+  // returned function is called.
+  openTerminal(ref: TerminalRef, callback: (event: TerminalEvent) => void): () => void;
+  // Keys and size from a Terminal view, a Thread shell or a sign-in terminal. They are not Commands.
+  terminalInput(ref: TerminalRef, data: string): void;
+  terminalResize(ref: TerminalRef, cols: number, rows: number): void;
   // The command table, for the command palette.
   commands(): Promise<CommandInfo[] | { problem: string }>;
+  // The Tool check page: each tool Primum needs, and what Primum changes on this machine.
+  toolCheck(): Promise<ToolCheck | { problem: string }>;
+  // Puts a text on the clipboard; false when the window does not take it.
+  copy(text: string): Promise<boolean>;
   // The Chat view turns of a Thread changed after the version `since`; null when the
   // server cannot answer now.
   chat(threadId: number, since: number): Promise<ChatPage | null>;
@@ -88,6 +93,8 @@ export const channels = {
   saveFile: 'primum:save-file',
   diff: 'primum:diff',
   commands: 'primum:commands',
+  toolCheck: 'primum:tool-check',
+  copy: 'primum:copy',
   stopAllAndQuit: 'primum:stop-all-and-quit',
   openThread: 'primum:open-thread',
   shown: 'primum:shown',

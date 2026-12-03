@@ -8,7 +8,9 @@ import { join } from 'node:path';
 export const command = 'opencode';
 export const versionArgs = ['--version'] as const;
 export const minimumVersion = '2.4';
-export const updateCommand = 'opencode upgrade';
+// OpenCode 2 is a new npm package, and `opencode upgrade` from 1.x stays on 1.x. The same
+// command installs it.
+export const updateCommand = 'npm install -g @opencode/cli';
 
 // The TUI opens a session again with `--session <id>`; session ids start with `ses_`.
 export const sessionPattern = /^ses_[A-Za-z0-9]{1,100}$/;

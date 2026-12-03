@@ -39,9 +39,8 @@ export function terminalSpec(launch: Launch): TerminalSpec | { problem: string }
   const env = agentEnv(launch.module, launch.bin);
   const base = { cwd: launch.worktree, env, ...launch.size };
   if (launch.setup === null) {
-    const command = commandFor(launch.program, launch.args);
-    if ('problem' in command) return command;
-    return { ...base, file: command.file, args: command.verbatim ? command.args.join(' ') : command.args };
+    const start = terminalStart(launch.program, launch.args);
+    return 'problem' in start ? start : { ...base, ...start };
   }
   if (!windows) {
     return { ...base, file: '/bin/sh', args: ['-c', `${launch.setup} && exec "$0" "$@"`, launch.program, ...launch.args] };
@@ -58,6 +57,14 @@ export function commandFor(program: string, args: readonly string[]): { file: st
   const line = cmdLine([program, ...args]);
   if (typeof line !== 'string') return line;
   return { file: comSpec(), args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
+}
+
+// The `file` and `args` of a TerminalSpec that start `program` with no shell. The terminal
+// host passes a string of args to the process as it is, as `verbatim` needs.
+export function terminalStart(program: string, args: readonly string[]): Pick<TerminalSpec, 'file' | 'args'> | { problem: string } {
+  const command = commandFor(program, args);
+  if ('problem' in command) return command;
+  return { file: command.file, args: command.verbatim ? command.args.join(' ') : command.args };
 }
 
 const isBatch = (program: string) => /^\.(cmd|bat)$/i.test(extname(program));

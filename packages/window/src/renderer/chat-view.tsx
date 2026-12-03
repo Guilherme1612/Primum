@@ -167,7 +167,7 @@ export function PromptBox(props: {
     } else if (event.key === 'Escape') {
       event.preventDefault();
       if (menuOpen) setText('');
-      else window.primum.terminalInput(threadId, 'agent', '\x1b');
+      else window.primum.terminalInput({ kind: 'agent', threadId }, '\x1b');
     }
   }
 

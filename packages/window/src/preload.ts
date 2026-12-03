@@ -5,6 +5,7 @@ import type { FileList, FileRead, FileSaved, ThreadDiff } from '@primum/server/f
 import type { GitView } from '@primum/server/git-view';
 import type { PullRequestView } from '@primum/server/pull-request-view';
 import type { Snapshot } from '@primum/server/snapshot';
+import type { ToolCheck } from '@primum/server/tool-check-view';
 import { channels, type CliReply, type PrimumApi, type TerminalEvent } from './api.ts';
 
 let nextSubscription = 1;
@@ -22,21 +23,23 @@ const api: PrimumApi = {
       ipcRenderer.removeListener(channels.snapshot, listener);
     };
   },
-  openTerminal(threadId, kind, callback) {
+  openTerminal(ref, callback) {
     const subscription = nextSubscription++;
     const listener = (_event: IpcRendererEvent, from: number, terminalEvent: TerminalEvent) => {
       if (from === subscription) callback(terminalEvent);
     };
     ipcRenderer.on(channels.terminalEvent, listener);
-    ipcRenderer.send(channels.terminalOpen, subscription, threadId, kind);
+    ipcRenderer.send(channels.terminalOpen, subscription, ref);
     return () => {
       ipcRenderer.send(channels.terminalClose, subscription);
       ipcRenderer.removeListener(channels.terminalEvent, listener);
     };
   },
-  terminalInput: (threadId, kind, data) => ipcRenderer.send(channels.terminalInput, threadId, kind, data),
-  terminalResize: (threadId, kind, cols, rows) => ipcRenderer.send(channels.terminalResize, threadId, kind, cols, rows),
+  terminalInput: (ref, data) => ipcRenderer.send(channels.terminalInput, ref, data),
+  terminalResize: (ref, cols, rows) => ipcRenderer.send(channels.terminalResize, ref, cols, rows),
   commands: () => ipcRenderer.invoke(channels.commands) as Promise<CommandInfo[] | { problem: string }>,
+  toolCheck: () => ipcRenderer.invoke(channels.toolCheck) as Promise<ToolCheck | { problem: string }>,
+  copy: (text) => ipcRenderer.invoke(channels.copy, text) as Promise<boolean>,
   chat: (threadId, since) => ipcRenderer.invoke(channels.chat, threadId, since) as Promise<ChatPage | null>,
   slashCommands: (threadId) => ipcRenderer.invoke(channels.slashCommands, threadId) as Promise<SlashList | { problem: string }>,
   gitView: (projectId, fetch) => ipcRenderer.invoke(channels.gitView, projectId, fetch) as Promise<GitView | { problem: string }>,

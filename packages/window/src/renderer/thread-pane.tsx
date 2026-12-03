@@ -111,7 +111,7 @@ export function ThreadPane(props: {
               <NeedsMeCards threadId={thread.id} waits={props.waits} run={props.run} />
             </div>
           )}
-          <TerminalView threadId={thread.id} onResume={() => void props.run(['thread', 'resume', id])} />
+          <TerminalView target={{ kind: 'agent', threadId: thread.id }} onResume={() => void props.run(['thread', 'resume', id])} exitText="The Agent stopped" />
         </>
       )}
       {thread.shell && (
@@ -120,7 +120,7 @@ export function ThreadPane(props: {
             <Icon name="terminal" size={13} /> Thread shell
             <span className="faint">in the Thread worktree. Type exit to close it.</span>
           </div>
-          <TerminalView threadId={thread.id} kind="shell" onResume={null} />
+          <TerminalView target={{ kind: 'shell', threadId: thread.id }} onResume={null} />
         </div>
       )}
     </div>

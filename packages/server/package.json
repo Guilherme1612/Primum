@@ -20,6 +20,7 @@
     "./run-file": "./src/run-file.ts",
     "./saved-output": "./src/saved-output.ts",
     "./snapshot": "./src/snapshot.ts",
-    "./terminal-protocol": "./src/terminal-protocol.ts"
+    "./terminal-protocol": "./src/terminal-protocol.ts",
+    "./tool-check-view": "./src/tool-check-view.ts"
   }
 }

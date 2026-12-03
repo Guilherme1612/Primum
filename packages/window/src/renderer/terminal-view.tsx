@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
-import type { TerminalKind } from '@primum/server/terminal-protocol';
+import { terminalIdOf, type TerminalRef } from '@primum/server/terminal-protocol';
 import { Icon } from './icons.tsx';
 
-// The Terminal view of a Thread's Agent, or its Thread shell (`kind: 'shell'`). An Agent
-// terminal with no `onResume` is read-only: the saved output of an archived Thread.
-export function TerminalView(props: { threadId: number; kind?: TerminalKind; onResume: (() => void) | null }) {
-  const { threadId, kind = 'agent' } = props;
-  const readOnly = kind === 'agent' && props.onResume === null;
+// The Terminal view of a Thread's Agent, its Thread shell, or the sign-in terminal of a tool.
+// An Agent terminal with no `onResume` is read-only: the saved output of an archived Thread.
+// `exitText`: what a bar says once the program ends, with Resume when `onResume` is set.
+export function TerminalView(props: { target: TerminalRef; onResume: (() => void) | null; exitText?: string }) {
+  const { target } = props;
+  const readOnly = target.kind === 'agent' && props.onResume === null;
+  // It names the terminal, so a new `target` object for the same terminal keeps the view.
+  const id = terminalIdOf(target);
   const box = useRef<HTMLDivElement>(null);
   const [exit, setExit] = useState<{ exitCode: number | null } | null>(null);
 
@@ -34,10 +37,10 @@ export function TerminalView(props: { threadId: number; kind?: TerminalKind; onR
     let replaying = false;
     let firstOutput = false;
     const sendSize = () => {
-      if (!readOnly) window.primum.terminalResize(threadId, kind, terminal.cols, terminal.rows);
+      if (!readOnly) window.primum.terminalResize(target, terminal.cols, terminal.rows);
     };
 
-    const close = window.primum.openTerminal(threadId, kind, (event) => {
+    const close = window.primum.openTerminal(target, (event) => {
       if (event.kind === 'reset') {
         terminal.reset();
         replaying = true;
@@ -61,7 +64,7 @@ export function TerminalView(props: { threadId: number; kind?: TerminalKind; onR
       }
     });
     const typed = terminal.onData((data) => {
-      if (!replaying && !readOnly) window.primum.terminalInput(threadId, kind, data);
+      if (!replaying && !readOnly) window.primum.terminalInput(target, data);
     });
     const resized = terminal.onResize(sendSize);
     const observer = new ResizeObserver(() => fit.fit());
@@ -74,21 +77,29 @@ export function TerminalView(props: { threadId: number; kind?: TerminalKind; onR
       close();
       terminal.dispose();
     };
-  }, [threadId, kind, readOnly]);
+  }, [id, readOnly]);
 
   return (
     <div className="term-wrap">
-      <div className="term" ref={box} role="region" aria-label={kind === 'shell' ? 'Thread shell' : 'Terminal view'} />
-      {exit && props.onResume && (
+      <div className="term" ref={box} role="region" aria-label={regionName(target)} />
+      {exit && props.exitText !== undefined && (
         <div className="term-exit" role="status">
           <span className="grow">
-            The Agent stopped{exit.exitCode === null ? '' : ` (exit code ${exit.exitCode})`}.
+            {props.exitText}
+            {exit.exitCode === null ? '' : ` (exit code ${exit.exitCode})`}.
           </span>
-          <button className="btn" onClick={props.onResume}>
-            <Icon name="play" size={13} /> Resume
-          </button>
+          {props.onResume && (
+            <button className="btn" onClick={props.onResume}>
+              <Icon name="play" size={13} /> Resume
+            </button>
+          )}
         </div>
       )}
     </div>
   );
+}
+
+function regionName(target: TerminalRef): string {
+  if (target.kind === 'sign-in') return `Sign-in terminal of ${target.tool}`;
+  return target.kind === 'shell' ? 'Thread shell' : 'Terminal view';
 }

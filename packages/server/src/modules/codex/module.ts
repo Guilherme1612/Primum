@@ -1,4 +1,4 @@
-import type { AgentModule, AgentSignal } from '../../agent-module.ts';
+import { everyOs, type AgentModule, type AgentSignal } from '../../agent-module.ts';
 import { primumNote } from '../hook-kit.ts';
 import { codexHookReport } from './hooks.ts';
 
@@ -37,6 +37,8 @@ export const codex: AgentModule = {
   id: 'codex',
   displayName: 'Codex',
   command: 'codex',
+  install: everyOs('npm install -g @openai/codex'),
+  machineChange: 'Codex: Primum passes its hooks with each launch and writes no Codex file; you trust them once with /hooks.',
   startArgs: () => primumArgs(),
   resumeArgs: () => [...primumArgs(), 'resume', '--last'],
   hookReport: codexHookReport,

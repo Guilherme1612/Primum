@@ -4,7 +4,7 @@ import type { FolderRef } from './files-view.ts';
 import { bearerCheck, readJson, send } from './http-kit.ts';
 import { scrub, type Log } from './log.ts';
 import { parseHookCall, type HookCall } from './signals.ts';
-import { terminalKinds, terminalRoute, type TerminalKind } from './terminal-protocol.ts';
+import { parseTerminalPath, type TerminalRef } from './terminal-protocol.ts';
 import { threadTokenHeader } from './thread-token.ts';
 import { primumVersion } from './version.ts';
 
@@ -14,14 +14,16 @@ export type Routes = {
   // `closed` aborts when the hook process goes away before the reply.
   hook(call: HookCall, closed: AbortSignal): Promise<CliReply>;
   events(response: ServerResponse): void;
-  // The Terminal view or the Thread shell of one Thread: its saved output, then the live output.
-  terminalStream(kind: TerminalKind, threadId: number, response: ServerResponse): Promise<void>;
+  // The Terminal view, the Thread shell or a sign-in terminal: its saved output, then the live output.
+  terminalStream(ref: TerminalRef, response: ServerResponse): Promise<void>;
   // Keys and size from the Terminal view. They are not Commands and are not logged.
   // Each gives the HTTP status: 200, or 400, 404 or 409.
-  terminalInput(kind: TerminalKind, threadId: number, body: unknown): Promise<number>;
-  terminalResize(kind: TerminalKind, threadId: number, body: unknown): Promise<number>;
+  terminalInput(ref: TerminalRef, body: unknown): Promise<number>;
+  terminalResize(ref: TerminalRef, body: unknown): Promise<number>;
   // The command table for the command palette.
   commandList(): Answer;
+  // The Tool check page: the tools Primum needs and what Primum changes on this machine.
+  toolCheck(): Promise<Answer>;
   chat(threadId: number, since: number): Promise<Answer>;
   slashCommands(threadId: number): Promise<Answer>;
   gitView(projectId: number, fetch: boolean): Promise<Answer>;
@@ -40,7 +42,6 @@ export type Answer = { status: number; body: unknown };
 // A saved file is at most 1 MB, and JSON can write each byte as six letters.
 const fileBodyLimit = 8 * 1024 * 1024;
 
-const terminalPath = /^(\/threads\/([1-9][0-9]{0,15})\/[a-z]+)(\/input|\/resize)?$/;
 const chatPath = /^\/threads\/([1-9][0-9]{0,15})\/chat(?:\?since=(0|[1-9][0-9]{0,15}))?$/;
 const commandsPath = /^\/threads\/([1-9][0-9]{0,15})\/commands$/;
 const gitPath = /^\/projects\/([1-9][0-9]{0,15})\/git(\?fetch=1)?$/;
@@ -71,6 +72,7 @@ export async function startHttp(token: string, log: Log, routes: Routes): Promis
     if (request.method === 'GET' && request.url === '/health') return send(response, 200, { ok: true, pid: process.pid, version: primumVersion() ?? null });
     if (request.method === 'GET' && request.url === '/events') return routes.events(response);
     if (request.method === 'GET' && request.url === '/commands') return reply(response, routes.commandList());
+    if (request.method === 'GET' && request.url === '/tools') return reply(response, await routes.toolCheck());
     if (request.method === 'POST' && request.url === '/diagnostics') {
       const body = await readJson(request);
       if (body.tooLarge) return send(response, 413, { error: 'body too large' });
@@ -96,16 +98,14 @@ export async function startHttp(token: string, log: Log, routes: Routes): Promis
       if (!closed.signal.aborted) send(response, 200, reply);
       return;
     }
-    const terminal = terminalPath.exec(request.url ?? '');
-    const kind = terminal ? terminalKinds.find((one) => terminalRoute(Number(terminal[2]), one) === terminal[1]) : undefined;
-    if (terminal && kind) {
-      const threadId = Number(terminal[2]);
-      if (request.method === 'GET' && terminal[3] === undefined) return routes.terminalStream(kind, threadId, response);
-      if (request.method === 'POST' && terminal[3] !== undefined) {
+    const terminal = parseTerminalPath(request.url ?? '');
+    if (terminal) {
+      if (request.method === 'GET' && terminal.action === 'stream') return routes.terminalStream(terminal.ref, response);
+      if (request.method === 'POST' && terminal.action !== 'stream') {
         const body = await readJson(request);
         if (body.tooLarge) return send(response, 413, { error: 'body too large' });
-        const route = terminal[3] === '/input' ? routes.terminalInput : routes.terminalResize;
-        const status = await route(kind, threadId, body.value);
+        const route = terminal.action === 'input' ? routes.terminalInput : routes.terminalResize;
+        const status = await route(terminal.ref, body.value);
         return send(response, status, status === 200 ? { ok: true } : { error: 'refused' });
       }
     }

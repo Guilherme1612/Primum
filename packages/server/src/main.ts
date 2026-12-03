@@ -1,5 +1,7 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openAgentVersions, readTooOld } from './agent-version.ts';
 import { runCli } from './cli.ts';
 import { commandList } from './commands.ts';
 import { openEvents } from './events.ts';
@@ -20,10 +22,11 @@ import { readSavedOutput, savedOutputPath } from './saved-output.ts';
 import { snapshot } from './snapshot.ts';
 import { installPrimum } from './primum-bin.ts';
 import { applyTerminalSignal, backfillThread, runHook, watchAgents } from './signals.ts';
-import { openStore } from './store.ts';
+import { openStore, type Thread } from './store.ts';
 import { linkTerminalHost } from './terminal-host.ts';
 import { openShells } from './shell.ts';
-import { parseTerminalInput, parseTerminalSize, terminalIdOf, terminalIdOfThread } from './terminal-protocol.ts';
+import { parseTerminalInput, parseTerminalSize, terminalIdOf, terminalIdOfThread, type TerminalRef } from './terminal-protocol.ts';
+import { toolCheck } from './tool-check.ts';
 import { testMs } from './test-knobs.ts';
 import { holdLimitMs, openStatusBoard } from './thread-status.ts';
 import { openUpdates } from './update.ts';
@@ -48,9 +51,25 @@ const host = linkTerminalHost(home);
 const statuses = openStatusBoard(store, log, { holdMs: testMs('HOLD_MS', holdLimitMs), onChange: () => events.publish() });
 const shells = openShells({ host, store, home });
 const updates = openUpdates({ home, log, host }, releaseHost(), { changed: () => events.publish(), quit: stop });
-const deps = { store, log, home, host, modules, hosts: gitHostModules(), statuses, primum: installPrimum(home, log), settings, shells, updates };
+const agentVersions = openAgentVersions(() => events.publish());
+const deps = { store, log, home, host, modules, hosts: gitHostModules(), statuses, primum: installPrimum(home, log), settings, shells, updates, agentVersions };
+// The window opens the Tool check at the first launch: no marker yet and no Project, so a user
+// from before the Tool check gets none. Only the first window's first snapshot carries it.
+const firstLaunchMarker = join(home, 'first-launch-done');
+let firstLaunch = !existsSync(firstLaunchMarker) && store.listProjects().length === 0;
 const token = randomBytes(32).toString('hex');
-const events = openEvents(() => snapshot(deps));
+const events = openEvents(
+  () => snapshot(deps, { firstLaunch }),
+  () => {
+    if (!firstLaunch) return;
+    firstLaunch = false;
+    try {
+      writeFileSync(firstLaunchMarker, '');
+    } catch {
+      // A marker Primum cannot write shows the Tool check again at the next start, no worse.
+    }
+  },
+);
 const backfillDelayMs = 1_000;
 const backfilled = new Set<number>();
 const listing = new Map<number, Promise<Answer>>();
@@ -68,6 +87,15 @@ const runningTerminals = (await host.list()).filter((terminal) => terminal.runni
 statuses.recover((threadId) => runningTerminals.includes(terminalIdOfThread(threadId)));
 shells.recover(runningTerminals);
 watchAgents(deps, () => events.publish());
+// The New thread dialog marks an Agent that is too old, so its version is read at start.
+void readTooOld(deps).catch(() => {});
+
+// The Thread of a Thread's terminal while it is in the store; null for the sign-in terminal of
+// a git host CLI, which has none; undefined for a terminal the window may not reach.
+function known(ref: TerminalRef): Thread | null | undefined {
+  if (ref.kind === 'sign-in') return deps.hosts.some((module) => module.cli === ref.tool) ? null : undefined;
+  return store.threadById(ref.threadId);
+}
 const { server, port } = await startHttp(token, log, {
   async cli(request) {
     const reply = await runCli(request, deps);
@@ -85,27 +113,29 @@ const { server, port } = await startHttp(token, log, {
     return await reply;
   },
   events: (response) => events.attach(response),
-  async terminalStream(kind, threadId, response) {
-    const thread = store.threadById(threadId);
-    if (!thread || (kind === 'shell' && thread.state === 'archived')) return send(response, 404, { error: 'not found' });
-    if (thread.state === 'archived') {
+  async terminalStream(ref, response) {
+    const thread = known(ref);
+    if (thread === undefined) return send(response, 404, { error: 'not found' });
+    if (thread?.state === 'archived') {
+      if (ref.kind === 'shell') return send(response, 404, { error: 'not found' });
       startEventStream(response);
-      response.write(sseEvent('output', JSON.stringify(readSavedOutput(savedOutputPath(home, terminalIdOfThread(threadId))))));
+      response.write(sseEvent('output', JSON.stringify(readSavedOutput(savedOutputPath(home, terminalIdOfThread(thread.id))))));
       return;
     }
-    await host.relay(terminalIdOf(kind, threadId), response);
+    await host.relay(terminalIdOf(ref), response);
   },
-  async terminalInput(kind, threadId, body) {
+  async terminalInput(ref, body) {
     const data = parseTerminalInput(body);
     if (data === undefined) return 400;
-    return store.threadById(threadId) ? host.input(terminalIdOf(kind, threadId), data) : 404;
+    return known(ref) === undefined ? 404 : host.input(terminalIdOf(ref), data);
   },
-  async terminalResize(kind, threadId, body) {
+  async terminalResize(ref, body) {
     const size = parseTerminalSize(body);
     if (!size) return 400;
-    return store.threadById(threadId) ? host.resize(terminalIdOf(kind, threadId), size) : 404;
+    return known(ref) === undefined ? 404 : host.resize(terminalIdOf(ref), size);
   },
   commandList: () => ({ status: 200, body: commandList() }),
+  toolCheck: async () => ({ status: 200, body: await toolCheck(deps, releaseHost()) }),
   async chat(threadId, since) {
     if (!store.threadById(threadId)) return { status: 404, body: { error: 'not found' } };
     if (!backfilled.has(threadId)) {

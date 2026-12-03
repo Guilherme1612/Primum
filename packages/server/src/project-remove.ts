@@ -1,11 +1,11 @@
-import { rmdirSync, rmSync } from 'node:fs';
+import { rmdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { archiveOne, checkArchive, refuseFromInside } from './archive.ts';
 import { listed, plural } from './git-kit.ts';
 import { asks, discard, discardCommands } from './git-steps.ts';
 import type { Call, Deps, Outcome, Parsed } from './outcome.ts';
 import { findProject, isFolder } from './project.ts';
-import { savedOutputPath } from './saved-output.ts';
+import { discardSavedOutput } from './saved-output.ts';
 import type { Project, Thread } from './store.ts';
 import { terminalIdOfThread } from './terminal-protocol.ts';
 import { isInside, pathPart, readArgs, realPath } from './thread.ts';
@@ -47,10 +47,8 @@ export async function projectRemove(params: ProjectRemoveParams, deps: Deps): Pr
     if (note !== undefined) left.push(`The Thread ${thread.id}: ${note}`);
   }
   for (const thread of threads) {
-    const saved = savedOutputPath(home, terminalIdOfThread(thread.id));
     await host.forget(terminalIdOfThread(thread.id));
-    rmSync(saved, { force: true });
-    rmSync(`${saved}.tmp`, { force: true });
+    discardSavedOutput(home, terminalIdOfThread(thread.id));
   }
   store.removeProject(project.id);
   const kept = removeEmptyFolders(home, project, threads);

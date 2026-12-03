@@ -131,17 +131,20 @@ describe('the OpenCode config line', () => {
 });
 
 describe('the OpenCode version', () => {
-  test('primum thread new refuses OpenCode below 2.4 and starts 2.10', async () => {
+  test('primum thread new refuses OpenCode below 2.4 and starts 2.10, and the New thread dialog offers it again', async () => {
+    const tooOld = async () => (await sandbox.snapshot()).agents.find((agent) => agent.id === 'opencode')?.tooOld;
     fake.setVersion('2.3.9\n');
     await project();
     const refused = await newThread('Old');
     expect(refused.exitCode).toBe(1);
-    expect(refused.stderr).toBe('Primum runs OpenCode 2.4 or newer, and this one is 2.3.9. Update it with `opencode upgrade`, then run this again.\n');
+    expect(refused.stderr).toBe('Primum runs OpenCode 2.4 or newer, and this one is 2.3.9. Update it with `npm install -g @opencode/cli`, then run this again.\n');
     expect((await sandbox.primum(['thread', 'list'])).stdout).toContain('No Threads yet.');
     expect(existsSync(configFile())).toBe(false);
+    expect(await tooOld()).toContain('this one is 2.3.9');
 
     fake.setVersion('opencode 2.10.1\n');
     expect((await newThread('New')).exitCode).toBe(0);
+    expect(await tooOld()).toBeNull();
   });
 
   test('reads the version in the environment of the Agent terminal', async () => {

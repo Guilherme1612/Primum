@@ -229,7 +229,9 @@ function parseSnapshot(data: string): Snapshot | undefined {
   const promptBox = fields['promptBox'];
   if (promptBox !== 'dock' && promptBox !== 'line') return undefined;
   const update = fields['update'] === null ? null : parseUpdate(fields['update']);
-  return projects && threads && agents && waits && update !== undefined ? { projects, threads, agents, promptBox, waits, update } : undefined;
+  const firstLaunch = fields['firstLaunch'];
+  if (typeof firstLaunch !== 'boolean') return undefined;
+  return projects && threads && agents && waits && update !== undefined ? { projects, threads, agents, promptBox, waits, update, firstLaunch } : undefined;
 }
 
 type UpdateOffer = NonNullable<Snapshot['update']>;
@@ -325,8 +327,10 @@ function parseThread(value: unknown): SnapshotThread | undefined {
 
 function parseAgent(value: unknown): SnapshotAgent | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { id, displayName, chat, hookHint } = value as Record<string, unknown>;
-  return isText(id) && isText(displayName) && typeof chat === 'boolean' && isTextOrNull(hookHint) ? { id, displayName, chat, hookHint } : undefined;
+  const { id, displayName, chat, hookHint, tooOld } = value as Record<string, unknown>;
+  return isText(id) && isText(displayName) && typeof chat === 'boolean' && isTextOrNull(hookHint) && isTextOrNull(tooOld)
+    ? { id, displayName, chat, hookHint, tooOld }
+    : undefined;
 }
 
 function parseReply(value: unknown): CliReply | undefined {

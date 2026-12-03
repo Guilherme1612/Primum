@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import type { AgentModule, ChatReader } from '../../agent-module.ts';
+import { everyOs, type AgentModule, type ChatReader } from '../../agent-module.ts';
 import { isChatBlock, parseChatBlock, type ChatBlock } from '../../chat.ts';
 import { claudeHookReport } from '../claude-code/hooks.ts';
 
@@ -11,6 +11,7 @@ export function fakeAgents(): AgentModule[] {
     id: 'fake',
     displayName: 'Fake agent',
     command: process.execPath,
+    install: everyOs('fake agent: nothing to install'),
     // Electron's binary in the app runs as Node only with this variable.
     env: { ELECTRON_RUN_AS_NODE: '1' },
     startArgs: ({ sessionId }) => [program, 'start', sessionId],

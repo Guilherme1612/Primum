@@ -1,5 +1,7 @@
 // ADR 0007.
 
+import type { InstallCommands } from './agent-module.ts';
+
 export const mergeMethods = ['merge', 'squash', 'rebase'] as const;
 
 export type MergeMethod = (typeof mergeMethods)[number];
@@ -42,7 +44,9 @@ export type HostRun = (words: readonly [string, ...string[]], args?: readonly st
 // `repo`: what `claims` gave for the Project's remote.
 export type HostContext = { run: HostRun; repo: string };
 
-export type HostCheck = { state: 'ready' } | { state: 'missing' | 'signed-out'; hint: string };
+// `command`: a command that adds the part that is missing, which the Tool check shows with a
+// Copy button.
+export type HostCheck = { state: 'ready' } | { state: 'missing'; hint: string; command?: string } | { state: 'signed-out'; hint: string };
 
 export type NewPullRequest = { branch: string; base: string; title: string; body: string | null; draft: boolean };
 
@@ -62,8 +66,12 @@ export type HostStart = { program: string; args: readonly string[] };
 export type GitHostModule = {
   id: string;
   displayName: string;
-  // The program name the user knows, for messages.
+  // The program name the user knows, for messages. It is also the tool's id in the Tool
+  // check and in `primum sign-in <tool>`, so it matches /^[a-z0-9-]{1,40}$/.
   cli: string;
+  install: InstallCommands;
+  // The arguments after the start arguments that run the CLI's own sign-in in a terminal.
+  signIn: readonly string[];
   // How to start the CLI with no shell; undefined when it is not installed.
   start(find: FindProgram): HostStart | undefined;
   // The arguments that make the CLI print its version on the first line, with no network call.

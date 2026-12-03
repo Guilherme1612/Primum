@@ -48,7 +48,7 @@ export function ArchivedPane(props: { thread: SnapshotThread; agent: SnapshotAge
           <ChatView turns={turns}>{turns.length === 0 && <div className="chat-empty">No messages were saved.</div>}</ChatView>
         </div>
       ) : (
-        <TerminalView threadId={thread.id} onResume={null} />
+        <TerminalView target={{ kind: 'agent', threadId: thread.id }} onResume={null} />
       )}
     </div>
   );

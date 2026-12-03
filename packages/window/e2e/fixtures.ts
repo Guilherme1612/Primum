@@ -1,12 +1,13 @@
 import { _electron as electron, test as base, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { makeSandbox, type Sandbox } from '../../server/test/harness.ts';
 
 const windowFolder = join(import.meta.dirname, '..');
+const firstLaunchMarker = 'first-launch-done';
 
 export type Primum = {
   app: ElectronApplication;
@@ -19,9 +20,21 @@ export type Primum = {
   pickNext(folder: string): Promise<void>;
 };
 
-export const test = base.extend<{ sandbox: Sandbox; launch: () => Promise<Primum> }>({
+// `firstLaunch`: the window starts as on the first launch in its Primum folder, so it opens
+// the Tool check. Otherwise the Primum folder holds the first-launch marker.
+export type LaunchOptions = { firstLaunch?: boolean };
+
+// Makes the next server that starts in this sandbox the first one, so the window opens the
+// Tool check. A test that starts the server before the window calls this first.
+export function makeFirstLaunch(sandbox: Sandbox): void {
+  rmSync(join(sandbox.home, firstLaunchMarker), { force: true });
+}
+
+export const test = base.extend<{ sandbox: Sandbox; launch: (options?: LaunchOptions) => Promise<Primum> }>({
   sandbox: async ({}, use, testInfo) => {
     const sandbox = makeSandbox();
+    // A test may start the server before the window, and the server reads the marker at its start.
+    writeFileSync(join(sandbox.home, firstLaunchMarker), '');
     await use(sandbox);
     try {
       if (testInfo.status !== testInfo.expectedStatus) keepHome(sandbox.home, testInfo.outputPath('primum-home'));
@@ -34,7 +47,8 @@ export const test = base.extend<{ sandbox: Sandbox; launch: () => Promise<Primum
     // An Electron that exits on its own tells how by its exit code: 0 is a quit, 1 a kill
     // from outside (TerminateProcess), another code a crash.
     const exits: string[] = [];
-    await use(async () => {
+    await use(async (options = {}) => {
+      if (options.firstLaunch) makeFirstLaunch(sandbox);
       const app = await electron.launch({ args: [windowFolder], env: sandbox.env as Record<string, string> });
       const electronProcess = app.process();
       apps.push({ app, electronProcess });
