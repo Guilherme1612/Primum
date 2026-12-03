@@ -19,7 +19,7 @@ jobs:
   # only one with the in-app update.
   check:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
