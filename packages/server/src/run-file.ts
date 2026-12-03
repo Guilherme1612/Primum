@@ -33,16 +33,29 @@ export function releaseRunFile(name: RunFileName): void {
 const sqliteBusy = 5;
 
 export function readRunFile(home: string, name: RunFileName = 'run.json'): RunFile | undefined {
+  const read = readRunFileOrUnreadable(home, name);
+  return typeof read === 'object' ? read : undefined;
+}
+
+// 'none' when there is no run file or it holds no run; 'unreadable' when it is there but
+// cannot be read now, as while another program holds it, so its process may well run.
+export function readRunFileOrUnreadable(home: string, name: RunFileName): RunFile | 'none' | 'unreadable' {
+  let text: string;
+  try {
+    text = readFileSync(join(home, name), 'utf8');
+  } catch (error) {
+    return error instanceof Error && 'code' in error && error.code === 'ENOENT' ? 'none' : 'unreadable';
+  }
   let value: unknown;
   try {
-    value = JSON.parse(readFileSync(join(home, name), 'utf8'));
+    value = JSON.parse(text);
   } catch {
-    return undefined;
+    return 'none';
   }
-  if (typeof value !== 'object' || value === null) return undefined;
+  if (typeof value !== 'object' || value === null) return 'none';
   const { version, pid, port, token, startedAt } = value as Record<string, unknown>;
-  if (version !== 1 || typeof pid !== 'number' || typeof port !== 'number') return undefined;
-  if (typeof token !== 'string' || typeof startedAt !== 'string') return undefined;
+  if (version !== 1 || typeof pid !== 'number' || typeof port !== 'number') return 'none';
+  if (typeof token !== 'string' || typeof startedAt !== 'string') return 'none';
   return { version, pid, port, token, startedAt };
 }
 
@@ -63,8 +76,8 @@ export function writeRunFile(home: string, run: RunFile, name: RunFileName = 'ru
   }
 }
 
-const renameTries = 50;
-const renamePauseMs = 10;
+export const renameTries = 50;
+export const renamePauseMs = 10;
 const renamePause = new Int32Array(new SharedArrayBuffer(4));
 
 export function removeRunFileIfOurs(home: string, token: string, name: RunFileName = 'run.json'): void {

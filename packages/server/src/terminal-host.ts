@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import type { ServerResponse } from 'node:http';
 import { parseJson, serverSentEvents, sseEvent, startEventStream } from './http-kit.ts';
 import { outsideInstall, programs } from './programs.ts';
-import { answersHealth, readRunFile, type RunFile } from './run-file.ts';
+import { answersHealth, readRunFileOrUnreadable, renamePauseMs, renameTries, type RunFile } from './run-file.ts';
 import {
   parseTerminalSignal, parseTerminalState, type TerminalSignal, type TerminalSize, type TerminalSpec, type TerminalState,
 } from './terminal-protocol.ts';
@@ -40,10 +40,15 @@ export function linkTerminalHost(home: string): TerminalHost {
   let onLost: (() => void) | undefined;
   let followed: string | undefined;
 
-  // A host that was killed leaves its run file behind.
+  // A host that was killed leaves its run file behind. Another process can hold the run file
+  // for a moment while it reads it; the reads wait for it as long as a write does.
   async function running(): Promise<RunFile | undefined> {
-    const run = readRunFile(home, runFileName);
-    if (!run || !alive(run.pid)) return undefined;
+    let run = readRunFileOrUnreadable(home, runFileName);
+    for (let tries = 1; run === 'unreadable' && tries < renameTries; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, renamePauseMs));
+      run = readRunFileOrUnreadable(home, runFileName);
+    }
+    if (typeof run !== 'object' || !alive(run.pid)) return undefined;
     if (run.token !== known?.token) {
       if (!(await answersHealth(run))) return undefined;
       known = run;

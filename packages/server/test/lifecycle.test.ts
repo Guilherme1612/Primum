@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
@@ -129,6 +129,49 @@ describe('a terminal host that dies', () => {
     expect(waits.map(({ threadId, card }) => ({ threadId, card }))).toEqual([
       { threadId: 1, card: { kind: 'error', reason: restartReason, text: '', exited: true, restart: true } },
     ]);
+  });
+});
+
+// Keeps every other process from reading the file until the returned function runs, as
+// another program on the machine can for a moment.
+async function holdUnreadable(file: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    chmodSync(file, 0);
+    return async () => chmodSync(file, 0o600);
+  }
+  const hold = "$file = [IO.File]::Open($env:HELD_FILE, 'Open', 'Read', 'None'); 'held'; [Console]::In.ReadLine() | Out-Null";
+  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', hold], {
+    env: { ...process.env, HELD_FILE: file },
+    stdio: ['pipe', 'pipe', 'inherit'],
+    windowsHide: true,
+  });
+  await new Promise((resolve, reject) => {
+    holder.stdout.once('data', resolve);
+    holder.once('exit', (code) => reject(new Error(`The holder exited with ${code}.`)));
+  });
+  return () => stopProcess(holder);
+}
+
+// What `primum` gets for `argv`, sent straight to the server, so the server reads at once.
+async function cli(argv: string[]): Promise<{ stdout: string; exitCode: number }> {
+  const { port, token } = runFile('run.json');
+  const response = await fetch(`http://127.0.0.1:${port}/cli`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ argv, cwd: sandbox.repos }),
+  });
+  return (await response.json()) as { stdout: string; exitCode: number };
+}
+
+describe('a terminal host whose run file another program holds for a moment', () => {
+  test('still lists its running Agent as running, and nothing is marked stopped', async () => {
+    await threads('One');
+    const release = await holdUnreadable(join(sandbox.home, 'terminal-host.json'));
+    const listed = cli(['thread', 'list']);
+    await wait(150);
+    await release();
+    expect(await listed).toMatchObject({ exitCode: 0, stdout: expect.stringMatching(/^1 +app +fake +running /m) });
+    expect((await sandbox.snapshot()).threads.map(({ id, state }) => ({ id, state }))).toEqual([{ id: 1, state: 'running' }]);
   });
 });
 
