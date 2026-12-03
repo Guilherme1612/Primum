@@ -15,6 +15,9 @@ export function restrictToUser(path: string): void {
     return;
   }
   const grant = isFolder ? `*${currentUserSid()}:(OI)(CI)F` : `*${currentUserSid()}:F`;
+  // Where the parent passes no rights down, a new file gets the creator's rights (SYSTEM,
+  // Administrators, the user) as its own, and /inheritance:r keeps those. /reset drops them.
+  execFileSync(windowsTool('icacls.exe'), [path, '/reset'], { windowsHide: true, stdio: 'ignore' });
   execFileSync(windowsTool('icacls.exe'), [path, '/inheritance:r', '/grant:r', grant], { windowsHide: true, stdio: 'ignore' });
 }
 

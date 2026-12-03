@@ -355,7 +355,12 @@ describe('the server and the run file', () => {
     await expect(sandbox.startServer()).rejects.toThrow(/exited with 1: Primum is already running/);
   });
 
-  test('the run file and the logs folder are readable by the user only', async () => {
+  // A home that passes no rights down, as on a CI runner: a new file there gets the
+  // rights of the process that makes it (SYSTEM, Administrators and the user) as its own.
+  test.each(['passes rights down', 'passes no rights down'])('the run file and the logs folder are readable by the user only, in a home that %s', async (home) => {
+    if (home === 'passes no rights down' && process.platform === 'win32') {
+      execFileSync(windowsTool('icacls.exe'), [sandbox.home, '/inheritance:r', '/grant:r', `*${userSid()}:F`], { windowsHide: true, stdio: 'ignore' });
+    }
     await sandbox.startServer();
     const runFile = join(sandbox.home, 'run.json');
     const logs = join(sandbox.home, 'logs');
@@ -438,6 +443,11 @@ describe('the log', () => {
     expect(raw).not.toContain('plain');
   });
 });
+
+function userSid(): string {
+  const csv = execFileSync(windowsTool('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+  return csv.trim().split(',').at(-1)!.replaceAll('"', '');
+}
 
 function aclEntries(folder: string, name: string): string[] {
   const output = execFileSync(windowsTool('icacls.exe'), [name], { cwd: folder, encoding: 'latin1', windowsHide: true });
