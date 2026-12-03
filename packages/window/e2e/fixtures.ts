@@ -1,7 +1,7 @@
 import { _electron as electron, test as base, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { makeSandbox, type Sandbox } from '../../server/test/harness.ts';
@@ -20,17 +20,27 @@ export type Primum = {
 };
 
 export const test = base.extend<{ sandbox: Sandbox; launch: () => Promise<Primum> }>({
-  sandbox: async ({}, use) => {
+  sandbox: async ({}, use, testInfo) => {
     const sandbox = makeSandbox();
     await use(sandbox);
-    await stopServerOf(sandbox.home);
-    await sandbox.cleanUp();
+    try {
+      if (testInfo.status !== testInfo.expectedStatus) keepHome(sandbox.home, testInfo.outputPath('primum-home'));
+    } finally {
+      await sandbox.cleanUp();
+    }
   },
-  launch: async ({ sandbox }, use) => {
+  launch: async ({ sandbox }, use, testInfo) => {
     const apps: Launched[] = [];
+    // An Electron that exits on its own tells how by its exit code: 0 is a quit, 1 a kill
+    // from outside (TerminateProcess), another code a crash.
+    const exits: string[] = [];
     await use(async () => {
       const app = await electron.launch({ args: [windowFolder], env: sandbox.env as Record<string, string> });
-      apps.push({ app, electronProcess: app.process() });
+      const electronProcess = app.process();
+      apps.push({ app, electronProcess });
+      electronProcess.once('exit', (code, signal) => {
+        exits.push(`${new Date().toISOString()} Electron ${electronProcess.pid} exited with code ${code}, signal ${signal}`);
+      });
       const page = await app.firstWindow();
       const bar = page.getByRole('navigation', { name: 'Projects' });
       const sidebar = page.getByRole('complementary', { name: 'Threads' });
@@ -51,7 +61,10 @@ export const test = base.extend<{ sandbox: Sandbox; launch: () => Promise<Primum
           }, folder),
       };
     });
-    for (const launched of apps) await closeApp(launched, sandbox.home);
+    if (testInfo.status !== testInfo.expectedStatus && exits.length > 0) {
+      await testInfo.attach('electron-exit-before-teardown', { body: exits.join('\n'), contentType: 'text/plain' });
+    }
+    await closeApps(apps, sandbox.home);
   },
 });
 
@@ -62,13 +75,20 @@ type Launched = { app: ElectronApplication; electronProcess: ChildProcess };
 
 // On Windows a child process inherits every inheritable handle, so the server that the window
 // starts holds the stdio pipes Playwright gave to Electron, and `close` waits on them until the
-// server stops. So: quit Electron, wait for it to exit, stop the server, then let `close` finish.
-async function closeApp({ app, electronProcess }: Launched, home: string): Promise<void> {
-  const exited = electronProcess.exitCode === null ? once(electronProcess, 'exit') : Promise.resolve();
-  const closing = app.close().catch(() => {});
-  await exited;
+// server stops. So: quit each Electron, wait for it to exit, stop the server, then let `close` finish.
+// The server stops once: a killed server leaves its run file behind, and a second kill by the pid
+// in it would hit whatever process Windows gave that pid to since.
+async function closeApps(apps: Launched[], home: string): Promise<void> {
+  if (apps.length === 0) return;
+  const closings: Promise<void>[] = [];
+  for (const { app, electronProcess } of apps) {
+    const running = electronProcess.exitCode === null && electronProcess.signalCode === null;
+    const exited = running ? once(electronProcess, 'exit') : Promise.resolve();
+    closings.push(app.close().catch(() => {}));
+    await exited;
+  }
   await stopServerOf(home);
-  await closing;
+  await Promise.all(closings);
 }
 
 async function stopServerOf(home: string): Promise<void> {
@@ -96,5 +116,12 @@ function isAlive(pid: number): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+// What tells a failed test's story: the window, server and terminal host logs and the run files.
+function keepHome(home: string, folder: string): void {
+  for (const name of ['logs', 'run.json', 'terminal-host.json']) {
+    if (existsSync(join(home, name))) cpSync(join(home, name), join(folder, name), { recursive: true });
   }
 }
