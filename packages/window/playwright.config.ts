@@ -8,5 +8,7 @@ export default defineConfig({
   globalTimeout: 600_000,
   expect: { timeout: 15_000 },
   workers: 1,
+  retries: 0,
+  forbidOnly: true,
   reporter: 'list',
 });
