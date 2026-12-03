@@ -50,8 +50,22 @@ export function writeRunFile(home: string, run: RunFile, name: RunFileName = 'ru
   const temp = join(home, `${name}.${process.pid}.tmp`);
   writeFileSync(temp, JSON.stringify(run), { mode: 0o600 });
   restrictToUser(temp);
-  renameSync(temp, join(home, name));
+  for (let tries = 1; ; tries++) {
+    try {
+      renameSync(temp, join(home, name));
+      return;
+    } catch (error) {
+      // Windows refuses a rename over a file that another process has open, and other
+      // processes read the run file while they wait for it. A read holds it for a moment.
+      if (tries === renameTries || !(error instanceof Error && 'code' in error && error.code === 'EPERM')) throw error;
+      Atomics.wait(renamePause, 0, 0, renamePauseMs);
+    }
+  }
 }
+
+const renameTries = 50;
+const renamePauseMs = 10;
+const renamePause = new Int32Array(new SharedArrayBuffer(4));
 
 export function removeRunFileIfOurs(home: string, token: string, name: RunFileName = 'run.json'): void {
   if (readRunFile(home, name)?.token === token) rmSync(join(home, name), { force: true });
