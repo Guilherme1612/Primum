@@ -6,7 +6,7 @@
     "packages/*"
   ],
   "scripts": {
-    "verify": "npm run check && npm test && npm run test:e2e",
+    "verify": "node scripts/verify.ts",
     "prepare": "git config core.hooksPath .githooks",
     "check": "tsc -p tsconfig.json && tsc -p packages/window/tsconfig.json && node scripts/seam-check.ts",
     "test": "vitest run && cargo test --manifest-path cli/Cargo.toml",
