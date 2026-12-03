@@ -11,10 +11,12 @@ import { primumVersion } from '../packages/server/src/version.ts';
 import { makeSandbox } from '../packages/server/test/harness.ts';
 
 // Proves a Windows build of `npm run package -w @primum/window` without installing it:
-// 1. Primum's own update reader accepts the release files the workflow would upload.
+// 1. Primum's own update reader accepts the release files the workflow would upload, and the
+//    shipped code holds no test knob and no stand-in Agent.
 // 2. The unpacked Primum.exe, with a sandbox home and user data folder, starts a server that
 //    answers /health, a terminal host that runs from the runtime copy under the home, a
-//    terminal in it, and the packaged `primum` program; then everything stops.
+//    terminal in it, and the packaged `primum` program, and knows no stand-in Agent even with
+//    PRIMUM_TEST_MODULES=1; then everything stops.
 // The sandbox goes under the system temp folder (TEMP).
 
 const root = join(import.meta.dirname, '..');
@@ -51,15 +53,21 @@ try {
   wrongTag = true;
 }
 check(wrongTag, 'release-notes.ts refuses a tag that is not the version');
+// The window's code sits uncompressed in app.asar, so a byte search reaches it too.
+const shipped = [join(app, 'resources', 'app.asar'), ...readdirSync(join(app, 'resources', 'bundle')).filter((name) => name.endsWith('.mjs')).map((name) => join(app, 'resources', 'bundle', name))];
+for (const file of shipped) {
+  const text = readFileSync(file).toString('latin1');
+  const found = ['PRIMUM_TEST_', 'Fake agent', 'fake-agent'].filter((mark) => text.includes(mark));
+  check(found.length === 0, `${relative(app, file)} holds no test knob and no stand-in Agent${found.length > 0 ? `, but it holds ${found.join(', ')}` : ''}`);
+}
 
 // 2. The unpacked app.
 const sandbox = makeSandbox();
 const { home, repos } = sandbox;
 const fakeBin = join(repos, 'bin');
 const userData = join(repos, 'user-data');
+// The sandbox's test knobs stay set, PRIMUM_TEST_MODULES=1 too: a release reads none of them.
 const env = { ...sandbox.env };
-delete env['PRIMUM_TEST_MODULES'];
-delete env['PRIMUM_TEST_DOWNLOADS'];
 // The Agent is a copy of cmd.exe, so a real shell runs in its terminal; the PATH holds git
 // and Windows only, so the packaged server reaches no other program (no release check).
 mkdirSync(fakeBin);
@@ -123,6 +131,8 @@ try {
   const watcher = spawn(join(runtimeFolder, 'primum-runtime.exe'), [join(runtimeFolder, 'bundle', bundled.updateWatcher)], { env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore' });
   const [watcherExit] = (await Promise.race([new Promise((resolve) => watcher.once('exit', (code) => resolve([code]))), sleep(20_000, ['timeout'])])) as [unknown];
   check(watcherExit === 0, 'the update watcher bundle runs from the runtime copy and ends with no update pending');
+  const fake = await run(['thread', 'new', 'proof', '--agent', 'fake', '--title', 'Stand-in']);
+  check(fake.code !== 0 && fake.stderr.includes('There is no Agent fake.'), `with PRIMUM_TEST_MODULES=1, primum thread new --agent fake is refused: ${fake.stderr.trim()}`);
   const list = await run(['thread', 'list']);
   check(list.code === 0 && /^1 /m.test(list.stdout), 'primum thread list shows the Thread');
 

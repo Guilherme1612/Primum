@@ -3,7 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { primumHome } from '@primum/server/home';
 import { bearerCheck, readJson, send, sseEvent, startEventStream } from '@primum/server/http-kit';
-import { logProcess, openLog } from '@primum/server/log';
+import { openLog } from '@primum/server/log';
+import { logProcess } from '@primum/server/process-watch';
 import { claimRunFile, readRunFile, removeRunFileIfOurs, writeRunFile } from '@primum/server/run-file';
 import {
   isTerminalId, parseTerminalInput, parseTerminalSize, parseTerminalSpec, protocolVersion,

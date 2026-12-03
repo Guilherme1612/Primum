@@ -7,6 +7,7 @@ import type { Answer } from './http.ts';
 import { findProgram } from './launch.ts';
 import { crashFolder, logDay, logFolder, scrub, type LogEvent } from './log.ts';
 import type { Deps, Outcome, Parsed } from './outcome.ts';
+import { testKnob } from './test-knobs.ts';
 import { primumVersion } from './version.ts';
 import { zip, type ZipEntry } from './zip.ts';
 
@@ -142,11 +143,9 @@ function entryOf(name: string, file: FileInfo): ZipEntry[] {
 }
 
 // `given`: the one the window names, which follows a Downloads folder the user moved.
-// PRIMUM_TEST_DOWNLOADS sets it in tests.
+// The DOWNLOADS knob sets it in tests.
 function downloadsFolder(given?: string): string {
-  const test = process.env['PRIMUM_TEST_DOWNLOADS'];
-  if (process.env['PRIMUM_TEST_MODULES'] === '1' && test) return test;
-  return given ?? join(homedir(), 'Downloads');
+  return testKnob('DOWNLOADS') || given || join(homedir(), 'Downloads');
 }
 
 function writeNew(folder: string, base: string, data: Buffer): string {

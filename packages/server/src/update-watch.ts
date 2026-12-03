@@ -6,6 +6,7 @@ import { openLog } from './log.ts';
 import { claimRunFile, readRunFile, releaseRunFile } from './run-file.ts';
 import { storeCopyPath } from './store.ts';
 import { alive } from './terminal-host.ts';
+import { testMs } from './test-knobs.ts';
 import { installerRun, pendingFile, updatesFolder, type Pending } from './update.ts';
 import { parseVersion } from './version.ts';
 
@@ -115,9 +116,7 @@ function runInstaller(file: string): Promise<void> {
 }
 
 async function answers(version: string): Promise<boolean> {
-  const test = Number(process.env['PRIMUM_TEST_UPDATE_WAIT_MS']);
-  const wait = process.env['PRIMUM_TEST_MODULES'] === '1' && Number.isInteger(test) && test > 0 ? test : answerMs;
-  const deadline = Date.now() + wait;
+  const deadline = Date.now() + testMs('UPDATE_WAIT_MS', answerMs);
   while (Date.now() < deadline) {
     const run = readRunFile(home);
     if (run !== undefined) {

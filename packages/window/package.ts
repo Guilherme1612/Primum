@@ -4,6 +4,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { bundled } from '../server/src/programs.ts';
 import { primumVersion } from '../server/src/version.ts';
+import { build as buildWindow, release } from './build.ts';
 import { appId } from './src/api.ts';
 
 // Packages Primum for this OS into `release/`: the installer and its latest*.yml, or with
@@ -21,7 +22,7 @@ const version = primumVersion();
 if (version === undefined) throw new Error('packages/server/package.json has no version of the form major.minor.patch.');
 if (!existsSync(primum)) throw new Error(`Build the primum program first: cargo build --release --manifest-path cli/Cargo.toml (${primum} is missing).`);
 
-await import('./build.ts');
+await buildWindow(true);
 
 rmSync(stage, { recursive: true, force: true });
 mkdirSync(stage);
@@ -32,7 +33,7 @@ const entries = [
 ] as const;
 await Promise.all(
   entries.map(([entry, file]) =>
-    bundle({ entryPoints: [entry], outfile: join(stage, file), bundle: true, platform: 'node', format: 'esm', target: 'node24', external: ['node-pty'], logLevel: 'warning' }),
+    bundle({ ...release, entryPoints: [entry], outfile: join(stage, file), bundle: true, platform: 'node', format: 'esm', target: 'node24', external: ['node-pty'], logLevel: 'warning' }),
   ),
 );
 // node-pty with its native files for this OS only, found where a bundle looks for it.

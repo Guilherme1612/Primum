@@ -1,5 +1,6 @@
 // An import, so a bundle carries the version in it.
 import manifest from '../package.json' with { type: 'json' };
+import { testKnob } from './test-knobs.ts';
 
 // `major.minor.patch` with no leading zero and no suffix. Strict, because a version that a
 // release gives becomes a folder name.
@@ -20,7 +21,7 @@ export function isNewer(version: Version, than: Version): boolean {
 
 // A test runs a server that says it is another version.
 export function primumVersion(): Version | undefined {
-  const test = process.env['PRIMUM_TEST_VERSION'];
-  if (process.env['PRIMUM_TEST_MODULES'] === '1' && test !== undefined) return parseVersion(test);
+  const test = testKnob('VERSION');
+  if (test !== undefined) return parseVersion(test);
   return parseVersion(manifest.version);
 }

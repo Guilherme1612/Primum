@@ -8,6 +8,7 @@ import { HostFailure, type GitHostModule, type HostRun } from './git-host-module
 import { Stop, refuse, type Deps, type Outcome, type Parsed } from './outcome.ts';
 import { outsideInstall, programs } from './programs.ts';
 import { storeCopyPath, storeLayout } from './store.ts';
+import { testing, testKnob, testMs } from './test-knobs.ts';
 import { stopAll } from './thread.ts';
 import type { UpdateOffer } from './update-view.ts';
 import { isNewer, parseVersion, primumVersion, type Version } from './version.ts';
@@ -69,22 +70,18 @@ export function updatesFolder(home: string): string {
   return join(home, 'updates');
 }
 
-// A test sets the interval with PRIMUM_TEST_UPDATE_MS; a test server without it never asks.
+// A test sets the interval with the UPDATE_MS knob; a test server without it never asks.
 function updateEveryMs(): number | undefined {
-  if (process.env['PRIMUM_TEST_MODULES'] !== '1') return checkEveryMs;
-  const test = Number(process.env['PRIMUM_TEST_UPDATE_MS']);
-  return Number.isInteger(test) && test > 0 ? test : undefined;
-}
-
-// A test runs this program in place of each installer, with the installer as its first argument.
-function testInstaller(): string | undefined {
-  return process.env['PRIMUM_TEST_MODULES'] === '1' ? process.env['PRIMUM_TEST_INSTALLER'] : undefined;
+  if (!testing()) return checkEveryMs;
+  const every = testMs('UPDATE_MS', 0);
+  return every > 0 ? every : undefined;
 }
 
 export function installerRun(file: string): { program: string; args: string[] } | undefined {
   const installer = installers[process.platform];
   if (!installer) return undefined;
-  const test = testInstaller();
+  // A test runs this program in place of each installer, with the installer as its first argument.
+  const test = testKnob('INSTALLER');
   return test === undefined ? { program: file, args: [...installer.args] } : { program: test, args: [file, ...installer.args] };
 }
 

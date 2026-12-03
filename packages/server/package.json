@@ -13,6 +13,7 @@
     "./home": "./src/home.ts",
     "./http-kit": "./src/http-kit.ts",
     "./log": "./src/log.ts",
+    "./process-watch": "./src/process-watch.ts",
     "./programs": "./src/programs.ts",
     "./project-icon": "./src/project-icon.ts",
     "./pull-request-view": "./src/pull-request-view.ts",
